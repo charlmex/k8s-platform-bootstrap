@@ -1,0 +1,28 @@
+# Kubernetes
+.kube/
+kubeconfig
+*.kubeconfig
+
+# Secrets
+*.secret
+*.key
+*.pem
+*.crt
+secret.yaml
+secrets.yaml
+
+# Helm
+charts/*/charts/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

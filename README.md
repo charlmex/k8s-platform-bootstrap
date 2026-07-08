@@ -1,77 +1,86 @@
-# Kubernetes GitOps Bootstrap
+# k8s-platform-bootstrap
 
+## Kubernetes GitOps Platform Bootstrap
 
-# Kubernetes Project Documentation
+A Kubernetes platform bootstrap repository for deploying and managing a GitOps-based cluster foundation using **ArgoCD**, **Helm**, and Kubernetes manifests.
 
-## Overview
+This project provides a reusable Kubernetes environment setup for platform services including:
 
-This project sets up a Kubernetes environment with ArgoCD for Continuous Delivery (CD). It includes configurations for deploying and managing multiple applications such as Prometheus, Grafana, Traefik, and more, within a Kubernetes cluster. The setup uses Helm charts, Kubernetes resources, and ArgoCD to manage deployments, monitor metrics, and configure traffic routing via Ingress.
+* Continuous delivery with ArgoCD
+* Ingress management with Traefik
+* Monitoring with Prometheus and Grafana
+* Log aggregation with Loki
+* Security tooling with Trivy, Kyverno, and Falco
+* Kubernetes-native storage with Longhorn
+* Secret management with Vault
 
-## Prerequisites
+The goal of this repository is to demonstrate production-oriented Kubernetes platform engineering practices:
 
-Before getting started, ensure you have the following:
+* GitOps-based application delivery
+* Declarative infrastructure management
+* Helm-based application lifecycle management
+* Cluster observability
+* Cloud-native security tooling
+* Separation between platform components and workloads
 
-- **Minikube**: For setting up the Kubernetes cluster locally.
-- **Helm**: For deploying Helm charts.
-- **kubectl**: For managing Kubernetes resources.
-- **ArgoCD**: For continuous delivery and application lifecycle management.
-- **Docker**: If you're using Docker as a driver in Minikube.
+# Architecture Overview
 
-## Setup Instructions
+The repository follows a layered Kubernetes platform structure:
 
-### 1. Start Minikube
-
-To start a local Kubernetes cluster using Minikube, run:
-
-```bash
-minikube start --driver=docker --cpus=2 --memory=4096
+```
+k8s-platform-bootstrap
+│
+├── apps/
+│   ├── argo-cd/
+│   ├── longhorn/
+│   └── traefik/
+│
+├── base/
+│   ├── monitoring/
+│   ├── security/
+│   └── vault/
+│
+├── clusters/
+│   ├── dev/
+│   ├── prod/
+│   └── disabled/
+│
+└── README.md
 ```
 
-This will create a Kubernetes cluster with 2 CPUs and 4GB of RAM using Docker as the driver.
+# Platform Components
 
-### 2. Install ArgoCD
+## GitOps Continuous Delivery
 
-Install ArgoCD in your Kubernetes cluster to manage applications:
+### ArgoCD
 
-```bash
-kubectl create namespace argocd
-kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+ArgoCD is used as the GitOps continuous delivery engine.
+
+The Kubernetes cluster state is managed from Git, enabling:
+
+* Automated synchronization
+* Drift detection
+* Self-healing deployments
+* Declarative application management
+
+Application configuration:
+
+```
+apps/argo-cd/my-app.yaml
 ```
 
-### 3. Expose ArgoCD API Server
-
-Forward the ArgoCD API Server port to access it locally:
-
-```bash
-kubectl port-forward svc/argocd-server -n argocd 8080:443
-```
-
-Once done, you can access ArgoCD UI at `https://localhost:8080`.
-
-### 4. Log in to ArgoCD
-
-To log in to the ArgoCD web interface, get the initial admin password:
-
-```bash
-kubectl -n argocd admin initial-password
-```
-
-Use this password along with the `admin` username to log in.
-
-### 5. Deploy Applications with ArgoCD
-
-Create an ArgoCD Application manifest to deploy your Kubernetes applications:
+Example ArgoCD Application:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: argo-application
+  name: argo-platform
   namespace: argocd
 spec:
   project: default
   source:
-    repoURL: https://github.com/charlmex/k8s-bootstrap.git
+    repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
     targetRevision: master
     path: clusters/dev
   destination:
@@ -81,86 +90,324 @@ spec:
     automated:
       prune: true
       selfHeal: true
-    syncOptions:
-      - CreateNamespace=true
-      - PruneLast=true
-      - ApplyOutOfSyncOnly=true
 ```
 
-Apply the Application manifest:
+## Ingress Management
+
+### Traefik
+
+Traefik provides Kubernetes ingress routing and application exposure.
+
+Configuration:
+
+```
+apps/traefik/
+
+clusters/dev/traefik.yaml
+clusters/dev/traefik-ingressroutes.yaml
+```
+
+Capabilities:
+
+* Kubernetes ingress routing
+* Dynamic configuration
+* Application exposure through custom routes
+
+## Observability Platform
+
+The platform includes monitoring and logging components:
+
+* Prometheus
+* Grafana
+* Loki
+
+Configuration:
+
+```
+clusters/dev/prometheus.yaml
+
+clusters/dev/grafana.yaml
+```
+
+Capabilities:
+
+* Cluster metrics collection
+* Kubernetes monitoring
+* Dashboard visualization
+* Application observability
+* Centralized logging
+
+## Security Tooling
+
+Security components included:
+
+* Trivy Operator
+* Kyverno
+* Falco
+* Vault
+
+Configuration:
+
+```
+clusters/dev/trivy.yaml
+
+clusters/disabled/
+├── kyverno.yaml
+├── falco.yaml
+└── vault.yaml
+```
+
+Capabilities:
+
+* Container vulnerability scanning
+* Kubernetes policy enforcement
+* Runtime security monitoring
+* Secret management
+
+## Storage
+
+Longhorn provides Kubernetes-native persistent storage.
+
+Configuration:
+
+```
+apps/longhorn/
+
+clusters/disabled/longhorn.yaml
+```
+
+Capabilities:
+
+* Persistent volumes
+* Storage replication
+* Kubernetes-native storage management
+
+# Repository Structure
+
+## apps/
+
+Contains Helm-based platform applications.
+
+Examples:
+
+```
+apps/
+├── argo-cd
+├── longhorn
+└── traefik
+```
+
+## base/
+
+Contains shared platform components.
+
+Includes:
+
+* Monitoring stack
+* Security tooling
+* Common Kubernetes resources
+
+## clusters/
+
+Contains environment-specific configurations.
+
+Example:
+
+```
+clusters/
+├── dev/
+├── prod/
+└── disabled/
+```
+
+This structure allows platform components to be enabled or disabled depending on cluster requirements.
+
+# Deployment Workflow
+
+## Prerequisites
+
+Install:
+
+* kubectl
+* Helm
+* ArgoCD
+* Kubernetes cluster
+* Docker (for local development)
+
+Example local Kubernetes cluster:
 
 ```bash
-kubectl apply -f my-app.yaml
+minikube start --driver=docker --cpus=2 --memory=4096
 ```
 
-This will trigger ArgoCD to deploy the resources from the Git repository into your cluster.
+# Install ArgoCD
 
-### 6. Set Resource Limits for ArgoCD
-
-You can optimize the resource usage of ArgoCD components by patching the deployments:
+Create namespace:
 
 ```bash
-kubectl patch deployment -n argocd argocd-repo-server   --patch '{"spec": {"template": {"spec": {"containers": [{"name": "argocd-repo-server", "resources": {"limits": {"cpu": "1", "memory": "1Gi"}, "requests": {"cpu": "500m", "memory": "512Mi"}}}]}}}}'
-
-kubectl patch deployment -n argocd argocd-server   --patch '{"spec": {"template": {"spec": {"containers": [{"name": "argocd-server", "resources": {"limits": {"cpu": "800m", "memory": "512Mi"}, "requests": {"cpu": "300m", "memory": "256Mi"}}}]}}}}'
+kubectl create namespace argocd
 ```
 
-### 7. Deploy Prometheus, Grafana, Traefik, and Other Apps
-
-You can deploy various monitoring tools like **Prometheus** and **Grafana** by using Helm charts. To deploy these tools, use:
+Install ArgoCD:
 
 ```bash
-# Add Helm repositories
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm repo add grafana https://grafana.github.io/helm-charts
-helm repo update
-
-# Install Prometheus
-helm install prometheus prometheus-community/kube-prometheus-stack --namespace monitoring
-
-# Install Grafana
-helm install grafana grafana/grafana --namespace monitoring
-
-# Install Traefik
-helm install traefik traefik/traefik --namespace traefik
+kubectl apply \
+-n argocd \
+-f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
 ```
 
-### 8. Port Forward for Grafana, Prometheus, and Traefik
-
-To access the services locally, use `kubectl port-forward`:
+Access ArgoCD:
 
 ```bash
-# Grafana
-kubectl port-forward svc/grafana -n monitoring 3000:80
-
-# Prometheus
-kubectl port-forward svc/prometheus-server -n monitoring 9090:80
-
-# Traefik
-kubectl port-forward svc/traefik -n traefik 9000:9000
+kubectl port-forward svc/argocd-server \
+-n argocd 8080:443
 ```
 
-You can now access:
+ArgoCD UI:
 
-- Grafana: `http://localhost:3000`
-- Prometheus: `http://localhost:9090`
-- Traefik: `http://localhost:9000`
+```
+https://localhost:8080
+```
 
-### 9. Troubleshooting
+Retrieve initial password:
 
-- If `kubectl top` commands show "Metrics API not available", ensure that **metrics-server** is correctly installed and patched:
-  
-  ```bash
-  kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
-  kubectl patch deployment metrics-server -n kube-system --type='json' -p='[{"op": "add", "path": "/spec/template/spec/containers/0/args/-", "value": "--kubelet-insecure-tls"}]'
-  ```
+```bash
+kubectl -n argocd get secret argocd-initial-admin-secret \
+-o jsonpath="{.data.password}" | base64 -d
+```
 
-- If you face issues with services not being found by Traefik (e.g., `error="kubernetes service not found"`), ensure the services are correctly deployed and accessible in the specified namespaces.
+# Deploy Platform Applications
 
-## Conclusion
+Apply the ArgoCD application:
 
-This setup provides a comprehensive way to manage your Kubernetes resources using **ArgoCD** and **Helm charts**. It also includes **monitoring** with **Prometheus** and **Grafana**, and **Ingress management** via **Traefik**. With these tools, you can automate deployments, monitor resources, and expose services in a secure manner.
+```bash
+kubectl apply -f apps/argo-cd/my-app.yaml
+```
 
----
+ArgoCD will synchronize the Kubernetes resources from Git and deploy the configured platform services.
+
+# Resource Optimization
+
+For local clusters with limited resources, ArgoCD components can be tuned:
+
+```bash
+kubectl patch deployment -n argocd argocd-repo-server \
+--patch '{"spec":{"template":{"spec":{"containers":[{"name":"argocd-repo-server","resources":{"limits":{"cpu":"1","memory":"1Gi"},"requests":{"cpu":"500m","memory":"512Mi"}}}]}}}}'
 
 
+kubectl patch deployment -n argocd argocd-server \
+--patch '{"spec":{"template":{"spec":{"containers":[{"name":"argocd-server","resources":{"limits":{"cpu":"800m","memory":"512Mi"},"requests":{"cpu":"300m","memory":"256Mi"}}}]}}}}'
+```
+
+# Access Platform Services
+
+Example port forwards:
+
+## Grafana
+
+```bash
+kubectl port-forward svc/grafana \
+-n monitoring 3000:80
+```
+
+Access:
+
+```
+http://localhost:3000
+```
+
+## Prometheus
+
+```bash
+kubectl port-forward svc/prometheus-server \
+-n monitoring 9090:80
+```
+
+Access:
+
+```
+http://localhost:9090
+```
+
+## Traefik
+
+```bash
+kubectl port-forward svc/traefik \
+-n traefik 9000:9000
+```
+
+Access:
+
+```
+http://localhost:9000
+```
+
+# Troubleshooting
+
+## Metrics Server Issues
+
+If Kubernetes metrics are unavailable:
+
+```bash
+kubectl apply \
+-f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+```
+
+For local clusters:
+
+```bash
+kubectl patch deployment metrics-server \
+-n kube-system \
+--type='json' \
+-p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+```
+
+## Ingress Issues
+
+If Traefik cannot find services:
+
+Check:
+
+* Kubernetes service exists
+* Correct namespace is configured
+* IngressRoute targets the correct service
+
+# Development Notes
+
+This repository started as a Kubernetes experimentation environment and evolved into a reusable platform bootstrap structure.
+
+The design follows common platform engineering practices:
+
+* Infrastructure as Code
+* Git-based cluster management
+* Automated reconciliation
+* Declarative configuration
+* Platform/workload separation
+
+# Future Improvements
+
+Potential improvements:
+
+* Add GitHub Actions validation workflows
+* Add Helm dependency automation
+* Add Kubernetes manifest testing
+* Add automated cluster provisioning
+* Integrate SOPS or External Secrets
+* Add ArgoCD ApplicationSets for multi-cluster deployments
+* Add policy-as-code validation pipelines
+
+# Conclusion
+
+This project demonstrates a complete Kubernetes platform bootstrap workflow using GitOps principles.
+
+It provides a foundation for managing Kubernetes clusters with:
+
+* Automated deployments through ArgoCD
+* Helm-managed applications
+* Monitoring and observability
+* Security controls
+* Production-oriented platform patterns
+
+# Author
+
+Platform Engineering / DevOps portfolio project focused on Kubernetes operations, GitOps workflows, cloud-native infrastructure, and secure platform automation.
