@@ -1,0 +1,21 @@
+# Overrides for the upstream trivy-operator chart.
+# Defaults: https://github.com/aquasecurity/trivy-operator/blob/main/deploy/helm/values.yaml
+
+operator:
+  # One scan job at a time so a fresh cluster is not swamped by scans on boot.
+  scanJobsConcurrentLimit: 1
+
+trivy:
+  # Only report vulnerabilities that have a fix available.
+  ignoreUnfixed: true
+
+serviceMonitor:
+  # Scraped by the Prometheus from kube-prometheus-stack.
+  enabled: true
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi

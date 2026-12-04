@@ -1,25 +1,41 @@
+# Ingress controller. Exposed on the kind node through NodePorts 30080/30443.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: traefik
   namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io/background
 spec:
-  destination:
-    namespace: traefik
-    server: https://kubernetes.default.svc
   project: default
-  source:
-    repoURL: https://github.com/charlmex/k8s-bootstrap.git
-    targetRevision: master
-    path: apps/traefik
-    helm:
-      valueFiles:
-        - values.yaml
-        - dynamic-values.yaml
-      parameters:
-        - name: installCRDs
-          value: "true"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traefik
+  sources:
+    # Upstream chart, pinned. Bump the version here, never vendor the chart.
+    - repoURL: https://traefik.github.io/charts
+      chart: traefik
+      targetRevision: 43.0.1
+      helm:
+        releaseName: traefik
+        valueFiles:
+          - $values/values/traefik.yaml
+    # This repo, used only to supply the values file above.
+    - repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
+      targetRevision: master
+      ref: values
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

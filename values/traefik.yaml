@@ -1,0 +1,32 @@
+# Overrides for the upstream traefik chart. Defaults: https://github.com/traefik/traefik-helm-chart/blob/master/traefik/values.yaml
+
+# kind has no cloud load balancer, so a LoadBalancer Service would sit in
+# <pending> forever and ArgoCD would report the app as Progressing. NodePorts
+# are mapped to the host's 80/443 in bootstrap/kind-config.yaml.
+service:
+  spec:
+    type: NodePort
+
+ports:
+  web:
+    nodePort: 30080
+  websecure:
+    nodePort: 30443
+
+# The dashboard stays on the internal "traefik" entrypoint (port 8080), which is
+# not exposed by the Service. Reach it with:
+#   kubectl -n traefik port-forward deploy/traefik 8080:8080
+#   open http://localhost:8080/dashboard/
+# This replaces the old --api.insecure=true flag, which served the API and
+# dashboard unauthenticated.
+ingressRoute:
+  dashboard:
+    enabled: true
+    entryPoints: ["traefik"]
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

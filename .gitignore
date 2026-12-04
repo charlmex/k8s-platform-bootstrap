@@ -26,3 +26,6 @@ charts/*/charts/
 # OS
 .DS_Store
 Thumbs.db
+
+# Output of scripts/render.sh
+rendered/

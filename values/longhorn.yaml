@@ -1,0 +1,5 @@
+# Overrides for the upstream longhorn chart. Defaults: https://github.com/longhorn/charts/blob/master/charts/longhorn/values.yaml
+persistence:
+  defaultClassReplicaCount: 1
+preUpgradeChecker:
+  jobEnabled: false

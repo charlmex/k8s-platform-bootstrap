@@ -1,0 +1,10 @@
+# Overrides for the upstream falco chart. Defaults: https://github.com/falcosecurity/charts/blob/master/charts/falco/values.yaml
+driver:
+  kind: modern_ebpf
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 256Mi
+  limits:
+    memory: 512Mi
