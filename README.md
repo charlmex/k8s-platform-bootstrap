@@ -1,413 +1,124 @@
 # k8s-platform-bootstrap
 
-## Kubernetes GitOps Platform Bootstrap
+[![validate](https://github.com/charlmex/k8s-platform-bootstrap/actions/workflows/validate.yaml/badge.svg)](https://github.com/charlmex/k8s-platform-bootstrap/actions/workflows/validate.yaml)
 
-A Kubernetes platform bootstrap repository for deploying and managing a GitOps-based cluster foundation using **ArgoCD**, **Helm**, and Kubernetes manifests.
+A GitOps bootstrap for a Kubernetes platform: one command brings up a kind cluster, installs ArgoCD, and ArgoCD then builds the rest of the platform from this repo.
 
-This project provides a reusable Kubernetes environment setup for platform services including:
+What gets deployed to `clusters/dev`:
 
-* Continuous delivery with ArgoCD
-* Ingress management with Traefik
-* Monitoring with Prometheus and Grafana
-* Log aggregation with Loki
-* Security tooling with Trivy, Kyverno, and Falco
-* Kubernetes-native storage with Longhorn
-* Secret management with Vault
+| Component | What it does | Chart (pinned) |
+|---|---|---|
+| Traefik | Ingress controller | `traefik/traefik` 43.0.1 |
+| Kyverno | Admission policy engine | `kyverno/kyverno` 3.9.2 |
+| kube-prometheus-stack | Prometheus Operator, Prometheus, Grafana, kube-state-metrics, node-exporter | `prometheus-community/kube-prometheus-stack` 82.16.0 |
+| Trivy Operator | Continuous vulnerability and config scanning | `aquasecurity/trivy-operator` 0.38.1 |
+| Kyverno policies | 3 cluster policies (see below) | manifests in this repo |
+| IngressRoutes | `grafana.localhost`, `prometheus.localhost` | manifests in this repo |
 
-The goal of this repository is to demonstrate production-oriented Kubernetes platform engineering practices:
+Falco, Vault and Longhorn are defined in `clusters/optional/` but not synced by default, because each needs something a laptop kind cluster does not have (see the comment at the top of each file).
 
-* GitOps-based application delivery
-* Declarative infrastructure management
-* Helm-based application lifecycle management
-* Cluster observability
-* Cloud-native security tooling
-* Separation between platform components and workloads
+Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD before the check goes green.
 
-# Architecture Overview
-
-The repository follows a layered Kubernetes platform structure:
+## Repository layout
 
 ```
-k8s-platform-bootstrap
-│
-├── apps/
-│   ├── argo-cd/
-│   ├── longhorn/
-│   └── traefik/
-│
-├── base/
-│   ├── monitoring/
-│   ├── security/
-│   └── vault/
-│
-├── clusters/
-│   ├── dev/
-│   ├── prod/
-│   └── disabled/
-│
-└── README.md
-```
-
-# Platform Components
-
-## GitOps Continuous Delivery
-
-### ArgoCD
-
-ArgoCD is used as the GitOps continuous delivery engine.
-
-The Kubernetes cluster state is managed from Git, enabling:
-
-* Automated synchronization
-* Drift detection
-* Self-healing deployments
-* Declarative application management
-
-Application configuration:
-
-```
-apps/argo-cd/my-app.yaml
-```
-
-Example ArgoCD Application:
-
-```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: argo-platform
-  namespace: argocd
-spec:
-  project: default
-  source:
-    repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
-    targetRevision: master
-    path: clusters/dev
-  destination:
-    server: https://kubernetes.default.svc
-    namespace: argocd
-  syncPolicy:
-    automated:
-      prune: true
-      selfHeal: true
-```
-
-## Ingress Management
-
-### Traefik
-
-Traefik provides Kubernetes ingress routing and application exposure.
-
-Configuration:
-
-```
-apps/traefik/
-
-clusters/dev/traefik.yaml
-clusters/dev/traefik-ingressroutes.yaml
-```
-
-Capabilities:
-
-* Kubernetes ingress routing
-* Dynamic configuration
-* Application exposure through custom routes
-
-## Observability Platform
-
-The platform includes monitoring and logging components:
-
-* Prometheus
-* Grafana
-* Loki
-
-Configuration:
-
-```
-clusters/dev/prometheus.yaml
-
-clusters/dev/grafana.yaml
-```
-
-Capabilities:
-
-* Cluster metrics collection
-* Kubernetes monitoring
-* Dashboard visualization
-* Application observability
-* Centralized logging
-
-## Security Tooling
-
-Security components included:
-
-* Trivy Operator
-* Kyverno
-* Falco
-* Vault
-
-Configuration:
-
-```
-clusters/dev/trivy.yaml
-
-clusters/disabled/
-├── kyverno.yaml
-├── falco.yaml
-└── vault.yaml
-```
-
-Capabilities:
-
-* Container vulnerability scanning
-* Kubernetes policy enforcement
-* Runtime security monitoring
-* Secret management
-
-## Storage
-
-Longhorn provides Kubernetes-native persistent storage.
-
-Configuration:
-
-```
-apps/longhorn/
-
-clusters/disabled/longhorn.yaml
-```
-
-Capabilities:
-
-* Persistent volumes
-* Storage replication
-* Kubernetes-native storage management
-
-# Repository Structure
-
-## apps/
-
-Contains Helm-based platform applications.
-
-Examples:
-
-```
-apps/
-├── argo-cd
-├── longhorn
-└── traefik
-```
-
-## base/
-
-Contains shared platform components.
-
-Includes:
-
-* Monitoring stack
-* Security tooling
-* Common Kubernetes resources
-
-## clusters/
-
-Contains environment-specific configurations.
-
-Example:
-
-```
+bootstrap/
+  kind-config.yaml        kind cluster, NodePorts 30080/30443 mapped to host 80/443
+  argocd/                 pinned ArgoCD install (kustomize) + argocd-cm settings
+  root-app.yaml           app of apps, points at clusters/dev
 clusters/
-├── dev/
-├── prod/
-└── disabled/
+  dev/                    one ArgoCD Application per component (synced)
+  optional/               Falco, Vault, Longhorn (not synced)
+values/                   Helm values overrides, one file per chart
+base/
+  networking/traefik-ingressroutes/
+  security/kyverno-policies/   policies + `kyverno test` fixtures in tests/
+  rbac/
+scripts/
+  kind-up.sh              create cluster, install ArgoCD, apply the root app
+  wait-for-apps.sh        block until every Application is Synced + Healthy
+  render.sh               render every Application to rendered/ like ArgoCD would
+  validate.sh             render + kubeconform + kube-linter + kyverno test
+.github/workflows/validate.yaml
 ```
 
-This structure allows platform components to be enabled or disabled depending on cluster requirements.
+## Design decisions
 
-# Deployment Workflow
+**Upstream charts, pinned, never vendored.** Each Application uses ArgoCD multi-source: the chart comes straight from the vendor's Helm repo at an exact version, and the values file comes from this repo through a `$values` ref. Upgrading a component is a one-line diff to `targetRevision` that a reviewer can actually read, instead of thousands of lines of copied chart templates. An earlier version of this repo vendored the Traefik and Longhorn charts and it made every upgrade unreviewable.
 
-## Prerequisites
+**App of apps with sync waves that actually wait.** Traefik and Kyverno are wave `-1`; the IngressRoutes and policies that need their CRDs are wave `1`. ArgoCD stopped computing health for `Application` resources in v1.8, so by default waves only order the apply. `bootstrap/argocd/argocd-cm.yaml` restores the Application health check so wave `1` waits for wave `-1` to be healthy.
 
-Install:
+**Server-side apply.** kube-prometheus-stack and Kyverno ship CRDs too large for the `last-applied-configuration` annotation, so every chart app syncs with `ServerSideApply=true`.
 
-* kubectl
-* Helm
-* ArgoCD
-* Kubernetes cluster
-* Docker (for local development)
+**No secrets in git.** The Grafana admin password is generated by `scripts/kind-up.sh` into a Secret that the chart reads through `admin.existingSecret`. The chart's default would be a fixed password committed in values.
 
-Example local Kubernetes cluster:
+**No insecure Traefik API.** The old setup ran Traefik with `--api.insecure=true`, which serves the API and dashboard unauthenticated. Now the dashboard is only bound to Traefik's internal entrypoint, which the Service does not expose; you reach it with a port-forward.
+
+**NodePort instead of LoadBalancer on kind.** kind has no cloud load balancer, so a `LoadBalancer` Service stays `<pending>` and ArgoCD reports Traefik as Progressing forever. NodePorts mapped to the host's 80/443 give the same experience locally.
+
+## Kyverno policies
+
+Written with the CEL-based `ValidatingPolicy` API (`policies.kyverno.io/v1`), since `ClusterPolicy` is deprecated as of Kyverno 1.19. System namespaces and Kyverno's own namespace are excluded.
+
+| Policy | Mode | Why |
+|---|---|---|
+| `disallow-privileged-containers` | Deny | A privileged container is root on the node. Nothing on this platform needs it. |
+| `disallow-latest-tag` | Deny | Images must name a tag or digest, and not `:latest`, so a rollback really rolls back. |
+| `require-requests-limits` | Audit | Requests and a memory limit on every container. Audit for now because some upstream charts don't set them on every container; results show up in `kubectl get polr -A`. |
+
+The policies match Deployments, StatefulSets, DaemonSets, Jobs and CronJobs as well as Pods, so a bad workload is rejected when ArgoCD applies it (the error shows on the sync) rather than its ReplicaSet failing quietly later.
+
+Fixtures in `base/security/kyverno-policies/tests/` prove each policy passes good workloads and fails bad ones:
 
 ```bash
-minikube start --driver=docker --cpus=2 --memory=4096
+kyverno test base/security/kyverno-policies/tests
 ```
 
-# Install ArgoCD
+## Run it locally
 
-Create namespace:
+Needs Docker, [kind](https://kind.sigs.k8s.io/) and kubectl. About 6 GB of free memory is comfortable.
 
 ```bash
-kubectl create namespace argocd
+scripts/kind-up.sh
+scripts/wait-for-apps.sh
 ```
 
-Install ArgoCD:
+Then:
+
+| What | How |
+|---|---|
+| Grafana | http://grafana.localhost (user `admin`, password: `kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' \| base64 -d`) |
+| Prometheus | http://prometheus.localhost |
+| ArgoCD | `kubectl -n argocd port-forward svc/argocd-server 8080:443`, then https://localhost:8080 (user `admin`, password: `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' \| base64 -d`) |
+| Traefik dashboard | `kubectl -n traefik port-forward deploy/traefik 8080:8080`, then http://localhost:8080/dashboard/ |
+
+`*.localhost` resolves to 127.0.0.1 in browsers and curl, so no `/etc/hosts` edits are needed.
+
+To test a branch instead of `master`:
 
 ```bash
-kubectl apply \
--n argocd \
--f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+REVISION=my-branch scripts/kind-up.sh
 ```
 
-Access ArgoCD:
+Tear down with `kind delete cluster --name platform`.
+
+## Validate without a cluster
+
+Needs helm, yq, kubeconform, kube-linter and the kyverno CLI.
 
 ```bash
-kubectl port-forward svc/argocd-server \
--n argocd 8080:443
+scripts/validate.sh
 ```
 
-ArgoCD UI:
+## Upgrading a component
 
-```
-https://localhost:8080
-```
+1. Bump `targetRevision` for the chart in `clusters/dev/<app>.yaml`.
+2. Read the chart's changelog for renamed values and adjust `values/<app>.yaml`.
+3. Open a PR. CI renders the new version, validates it, and deploys it to kind.
 
-Retrieve initial password:
+## Next steps
 
-```bash
-kubectl -n argocd get secret argocd-initial-admin-secret \
--o jsonpath="{.data.password}" | base64 -d
-```
-
-# Deploy Platform Applications
-
-Apply the ArgoCD application:
-
-```bash
-kubectl apply -f apps/argo-cd/my-app.yaml
-```
-
-ArgoCD will synchronize the Kubernetes resources from Git and deploy the configured platform services.
-
-# Resource Optimization
-
-For local clusters with limited resources, ArgoCD components can be tuned:
-
-```bash
-kubectl patch deployment -n argocd argocd-repo-server \
---patch '{"spec":{"template":{"spec":{"containers":[{"name":"argocd-repo-server","resources":{"limits":{"cpu":"1","memory":"1Gi"},"requests":{"cpu":"500m","memory":"512Mi"}}}]}}}}'
-
-
-kubectl patch deployment -n argocd argocd-server \
---patch '{"spec":{"template":{"spec":{"containers":[{"name":"argocd-server","resources":{"limits":{"cpu":"800m","memory":"512Mi"},"requests":{"cpu":"300m","memory":"256Mi"}}}]}}}}'
-```
-
-# Access Platform Services
-
-Example port forwards:
-
-## Grafana
-
-```bash
-kubectl port-forward svc/grafana \
--n monitoring 3000:80
-```
-
-Access:
-
-```
-http://localhost:3000
-```
-
-## Prometheus
-
-```bash
-kubectl port-forward svc/prometheus-server \
--n monitoring 9090:80
-```
-
-Access:
-
-```
-http://localhost:9090
-```
-
-## Traefik
-
-```bash
-kubectl port-forward svc/traefik \
--n traefik 9000:9000
-```
-
-Access:
-
-```
-http://localhost:9000
-```
-
-# Troubleshooting
-
-## Metrics Server Issues
-
-If Kubernetes metrics are unavailable:
-
-```bash
-kubectl apply \
--f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
-```
-
-For local clusters:
-
-```bash
-kubectl patch deployment metrics-server \
--n kube-system \
---type='json' \
--p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
-```
-
-## Ingress Issues
-
-If Traefik cannot find services:
-
-Check:
-
-* Kubernetes service exists
-* Correct namespace is configured
-* IngressRoute targets the correct service
-
-# Development Notes
-
-This repository started as a Kubernetes experimentation environment and evolved into a reusable platform bootstrap structure.
-
-The design follows common platform engineering practices:
-
-* Infrastructure as Code
-* Git-based cluster management
-* Automated reconciliation
-* Declarative configuration
-* Platform/workload separation
-
-# Future Improvements
-
-Potential improvements:
-
-* Add GitHub Actions validation workflows
-* Add Helm dependency automation
-* Add Kubernetes manifest testing
-* Add automated cluster provisioning
-* Integrate SOPS or External Secrets
-* Add ArgoCD ApplicationSets for multi-cluster deployments
-* Add policy-as-code validation pipelines
-
-# Conclusion
-
-This project demonstrates a complete Kubernetes platform bootstrap workflow using GitOps principles.
-
-It provides a foundation for managing Kubernetes clusters with:
-
-* Automated deployments through ArgoCD
-* Helm-managed applications
-* Monitoring and observability
-* Security controls
-* Production-oriented platform patterns
-
-# Author
-
-Platform Engineering / DevOps portfolio project focused on Kubernetes operations, GitOps workflows, cloud-native infrastructure, and secure platform automation.
+- Turn `require-requests-limits` to Deny once the remaining upstream containers have resources set through values.
+- Loki for logs (the old `loki-stack` chart is deprecated; the replacement is the `loki` chart in single-binary mode).
+- External Secrets or SOPS for anything beyond the Grafana password.
+- An ApplicationSet to stamp out `clusters/<env>` for more than one environment.
