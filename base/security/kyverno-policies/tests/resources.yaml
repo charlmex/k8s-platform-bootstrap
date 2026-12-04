@@ -1,0 +1,85 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: good-pod
+  namespace: default
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.3
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: privileged-pod
+  namespace: default
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.3
+      securityContext:
+        privileged: true
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unpinned-pod
+  namespace: default
+spec:
+  containers:
+    - name: app
+      image: nginx
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-pod
+  namespace: default
+spec:
+  containers:
+    - name: app
+      image: nginx:latest
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: registry-port-pod
+  namespace: default
+spec:
+  containers:
+    - name: app
+      image: registry.local:5000/team/app:1.0.0
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: privileged-deployment
+  namespace: default
+spec:
+  selector:
+    matchLabels: {app: privileged-deployment}
+  template:
+    metadata:
+      labels: {app: privileged-deployment}
+    spec:
+      containers:
+        - name: app
+          image: nginx:1.27.3
+          securityContext:
+            privileged: true
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}

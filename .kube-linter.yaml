@@ -1,0 +1,9 @@
+# kube-linter runs against the manifests this repo owns (base/). Upstream
+# charts are checked for schema validity by kubeconform, not linted, since
+# their findings would have to be fixed upstream.
+checks:
+  addAllBuiltIn: false
+  doNotAutoAddDefaults: false
+  ignorePaths:
+    # Deliberately bad Pods used as fixtures for `kyverno test`.
+    - "**/kyverno-policies/tests/**"

@@ -1,0 +1,61 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-requests-limits
+  annotations:
+    policies.kyverno.io/title: Require resource requests and memory limits
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Without requests the scheduler packs pods blind, and without a memory
+      limit one leaking pod can get the whole node OOM-killed. This runs in
+      Audit mode: violations land in PolicyReports (kubectl get polr -A) instead
+      of being blocked, because several upstream charts do not set limits on
+      every container yet. Next step is to close those gaps through values and
+      switch this to Deny.
+spec:
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    # Kubernetes/kind system namespaces and Kyverno itself are out of scope.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kube-public, kube-node-lease, local-path-storage, kyverno]
+    # Matching the controllers, not only Pods, means a bad Deployment is
+    # rejected when it is applied (ArgoCD shows the error on the sync) instead
+    # of the ReplicaSet silently failing to create Pods later.
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, replicationcontrollers]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, daemonsets, statefulsets, replicasets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+  variables:
+    - name: podSpec
+      expression: >-
+        object.spec.?jobTemplate.?spec.?template.?spec.orValue(
+        object.spec.?template.?spec.orValue(object.spec))
+    - name: allContainers
+      expression: >-
+        variables.podSpec.containers +
+        variables.podSpec.?initContainers.orValue([]) +
+        variables.podSpec.?ephemeralContainers.orValue([])
+  validations:
+    - expression: >-
+        variables.podSpec.containers.all(c,
+        c.?resources.?requests.?cpu.orValue('') != '' &&
+        c.?resources.?requests.?memory.orValue('') != '' &&
+        c.?resources.?limits.?memory.orValue('') != '')
+      message: "CPU and memory requests and a memory limit are required on every container."

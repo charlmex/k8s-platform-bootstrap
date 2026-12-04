@@ -1,0 +1,41 @@
+# Overrides for the upstream kyverno chart. Defaults: https://github.com/kyverno/kyverno/blob/main/charts/kyverno/values.yaml
+# Single replicas keep this small enough for a laptop. In a real cluster run
+# the admission controller with 3 replicas, because it sits in the request path
+# of every API write that a policy matches.
+
+admissionController:
+  replicas: 1
+  container:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 384Mi
+
+backgroundController:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+cleanupController:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+reportsController:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi

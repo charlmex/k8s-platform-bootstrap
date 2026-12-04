@@ -1,0 +1,7 @@
+# Overrides for the upstream vault chart. Defaults: https://github.com/hashicorp/vault-helm/blob/main/values.yaml
+# Dev mode: in-memory storage, auto-unsealed, root token "root". Local use only.
+server:
+  dev:
+    enabled: true
+injector:
+  enabled: false
