@@ -1,0 +1,62 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-latest-tag
+  annotations:
+    policies.kyverno.io/title: Disallow the latest image tag
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      ":latest" (or no tag at all) means two pods from the same spec can run
+      different code, and a rollback does not roll anything back. Every image
+      must name an explicit tag or digest.
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    # Kubernetes/kind system namespaces and Kyverno itself are out of scope.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kube-public, kube-node-lease, local-path-storage, kyverno]
+    # Matching the controllers, not only Pods, means a bad Deployment is
+    # rejected when it is applied (ArgoCD shows the error on the sync) instead
+    # of the ReplicaSet silently failing to create Pods later.
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, replicationcontrollers]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, daemonsets, statefulsets, replicasets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+  variables:
+    - name: podSpec
+      expression: >-
+        object.spec.?jobTemplate.?spec.?template.?spec.orValue(
+        object.spec.?template.?spec.orValue(object.spec))
+    - name: allContainers
+      expression: >-
+        variables.podSpec.containers +
+        variables.podSpec.?initContainers.orValue([]) +
+        variables.podSpec.?ephemeralContainers.orValue([])
+  validations:
+    # Only look after the last "/" so a registry port (registry:5000/app) is
+    # not mistaken for a tag.
+    - expression: >-
+        variables.allContainers.all(c,
+        c.image.substring(c.image.lastIndexOf('/') + 1).contains(':') ||
+        c.image.contains('@'))
+      message: "Images must have an explicit tag or digest."
+    - expression: >-
+        variables.allContainers.all(c, !c.image.endsWith(':latest'))
+      message: "The :latest tag is not allowed. Pin a version."
