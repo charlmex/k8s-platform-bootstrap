@@ -27,10 +27,13 @@ kubectl -n argocd rollout status deploy/argocd-repo-server --timeout=5m
 kubectl -n argocd rollout status deploy/argocd-server --timeout=5m
 kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=5m
 
-echo "==> Creating the Grafana admin secret (random password, never in git)"
-kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
-if ! kubectl -n monitoring get secret grafana-admin >/dev/null 2>&1; then
-  kubectl -n monitoring create secret generic grafana-admin \
+echo "==> Seeding the dev secret store (random values, never in git)"
+# On dev the "secret manager" is the platform-secrets namespace; External
+# Secrets copies from it into the namespaces that need each secret (see
+# base/secrets). On staging and prod these values live in AWS Secrets Manager.
+kubectl create namespace platform-secrets --dry-run=client -o yaml | kubectl apply -f -
+if ! kubectl -n platform-secrets get secret grafana-admin >/dev/null 2>&1; then
+  kubectl -n platform-secrets create secret generic grafana-admin \
     --from-literal=admin-user=admin \
     --from-literal=admin-password="$(openssl rand -base64 24)"
 fi

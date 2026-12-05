@@ -61,8 +61,9 @@ prometheus:
     # deliberate for a throwaway kind cluster.
 
 grafana:
-  # The admin password is never committed. scripts/kind-up.sh creates this
-  # Secret with a random password before ArgoCD syncs.
+  # The admin password is never committed. This Secret is created by External
+  # Secrets from the platform secret store (base/secrets/externalsecrets/
+  # grafana-admin.yaml); on dev, scripts/kind-up.sh generates the value.
   admin:
     existingSecret: grafana-admin
     userKey: admin-user

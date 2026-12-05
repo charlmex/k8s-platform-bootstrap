@@ -107,7 +107,7 @@ What the script does, in order:
 
 1. **Creates the kind cluster** from `bootstrap/kind-config.yaml`: one container that runs a whole Kubernetes node, with 30080/30443 mapped to the host's 80/443. NodePort rather than LoadBalancer because kind has no cloud load balancer: a `LoadBalancer` Service would stay `<pending>` forever and ArgoCD would never report Traefik as Healthy.
 2. **Installs ArgoCD** with `kubectl apply --server-side -k bootstrap/argocd`. The kustomization pulls the official ArgoCD manifest at a pinned version and patches `argocd-cm` with two settings: a health check for `Application` resources (see step 2) and exclusions that keep Kyverno's constantly churning report objects out of ArgoCD. Server-side apply because ArgoCD's CRDs are too large for the `last-applied-configuration` annotation that client-side apply writes.
-3. **Creates the Grafana admin Secret** with a random password from `openssl rand`, straight into the cluster. It never touches git. The chart reads it through `admin.existingSecret`.
+3. **Seeds the dev secret store.** It creates the `platform-secrets` namespace and a `grafana-admin` Secret in it with a random password from `openssl rand`. It never touches git. Later, External Secrets copies it into `monitoring` because `base/secrets/externalsecrets/grafana-admin.yaml` asks for it, and Grafana reads it from there. On staging and prod the same ExternalSecret reads from AWS Secrets Manager instead.
 4. **Applies the AppProjects** (`bootstrap/projects.yaml`), the guard rails every Application runs inside.
 5. **Registers the cluster as `dev`.** It creates an ArgoCD cluster Secret for ArgoCD's own cluster with the labels `platform.charlmex.io/env=dev` and `platform.charlmex.io/profile=full` (or `lite` with `PROFILE=lite`). For a real staging or prod cluster, `argocd cluster add` creates the same kind of Secret, with credentials, which is why it is not in git.
 6. **Applies the root app** (`bootstrap/root-app.yaml`). From here on nothing is installed by hand. The root app syncs the `platform` ApplicationSet, the ApplicationSet sees the `dev` label and generates `platform-dev` (the `platform/` chart with `envs/dev.yaml`), and `platform-dev` creates one Application per component: `dev-traefik`, `dev-kyverno` and so on.
@@ -127,7 +127,8 @@ The child apps are ordered with sync waves:
 
 | Wave | Apps | Why this order |
 |---|---|---|
-| -1 | `dev-traefik`, `dev-kyverno` | They install CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of |
+| -2 | `dev-external-secrets` | Later waves read the Secrets it creates |
+| -1 | `dev-traefik`, `dev-kyverno`, `dev-secrets` | They install CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of |
 | 0 | `dev-kube-prometheus-stack` | Installs the `ServiceMonitor` and `PrometheusRule` CRDs |
 | 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy) |
 | 2 | `dev-alloy` | Ships logs to Loki, so it starts once Loki is Healthy |
@@ -136,7 +137,7 @@ You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Ky
 
 The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
 
-**Expected:** 11 Applications `Synced  Healthy`: `root`, `platform-dev` and the 9 `dev-*` components (6 with `PROFILE=lite`, which skips Trivy, Loki and Alloy).
+**Expected:** 13 Applications `Synced  Healthy`: `root`, `platform-dev` and the 11 `dev-*` components (8 with `PROFILE=lite`, which skips Trivy, Loki and Alloy).
 
 ## 3. Check the UIs
 
@@ -173,6 +174,7 @@ Use the `default` namespace; system namespaces and `kyverno` are excluded from t
 
 ```bash
 kubectl get validatingpolicies     # all six should be READY true
+kubectl get imagevalidatingpolicies   # verify-image-signatures
 ```
 
 Break the rules on purpose:
@@ -204,9 +206,13 @@ kubectl create deployment t4 --image=nginx:1.27
 kubectl create deployment t5 --image=nginx:1.27 --dry-run=client -o yaml |
   kubectl set resources -f - --local --requests=cpu=10m,memory=32Mi --limits=memory=64Mi -o yaml |
   kubectl apply -f -
+
+# unsigned image from ghcr.io/charlmex -> denied by verify-image-signatures
+kubectl run t6 --image=ghcr.io/charlmex/patient360:0.2.1 \
+  --overrides='{"spec":{"containers":[{"name":"t6","image":"ghcr.io/charlmex/patient360:0.2.1","resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}'
 ```
 
-**Expected:** t1 to t4 fail with `admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy ... failed: <message>`. t5 is created.
+**Expected:** t1 to t4 fail with `admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy ... failed: <message>`. t5 is created. t6 fails with `verify-image-signatures`: that image was pushed without a CI signature (see [signing-images.md](signing-images.md)).
 
 The `-fail` in the webhook name means it is fail-closed: if Kyverno is down, matching requests are rejected rather than let through unchecked. That is the safer choice, and it is why a production cluster runs the admission controller with 3 replicas (see `values/kyverno.yaml`).
 

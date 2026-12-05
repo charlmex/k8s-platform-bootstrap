@@ -8,5 +8,7 @@ env: prod
 revision: master
 
 components:
+  secrets:
+    path: base/secrets/stores/aws
   ingress-routes:
     path: base/networking/ingressroute-overlays/prod

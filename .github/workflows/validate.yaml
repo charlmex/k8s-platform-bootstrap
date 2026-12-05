@@ -89,6 +89,15 @@ jobs:
             echo "Kyverno did not block a Deployment without requests/limits"; exit 1
           fi
           grep -q 'require-requests-limits' err.txt
+          # An image from ghcr.io/charlmex/ without a CI signature is refused.
+          if kubectl run unsigned-test -n default --image=ghcr.io/charlmex/patient360:0.2.1 \
+               --overrides='{"spec":{"containers":[{"name":"unsigned-test","image":"ghcr.io/charlmex/patient360:0.2.1","resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}' 2>err.txt; then
+            echo "Kyverno admitted an unsigned ghcr.io/charlmex image"; exit 1
+          fi
+          cat err.txt
+          grep -q 'verify-image-signatures' err.txt
+          # External Secrets created Grafana's admin Secret from the store.
+          kubectl -n monitoring get externalsecret grafana-admin -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' | grep -qx True
           # The AppProjects are in place and the default project is locked.
           test "$(kubectl -n argocd get appproject default -o jsonpath='{.spec.sourceRepos}')" = "" ||
             test "$(kubectl -n argocd get appproject default -o jsonpath='{.spec.sourceRepos}')" = "[]"
