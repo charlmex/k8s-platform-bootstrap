@@ -1,0 +1,17 @@
+# Dev: back up to the SeaweedFS S3 gateway in the backup namespace.
+configuration:
+  backupStorageLocation:
+    - name: default
+      default: true
+      provider: aws
+      bucket: velero
+      config:
+        region: us-east-1
+        s3ForcePathStyle: "true"
+        s3Url: http://seaweedfs-all-in-one.backup.svc:8333
+
+# AWS-style credentials file, rendered by External Secrets from the dev store
+# (base/secrets/stores/kubernetes/backup.yaml).
+credentials:
+  useSecret: true
+  existingSecret: velero-s3

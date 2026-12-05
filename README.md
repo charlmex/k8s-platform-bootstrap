@@ -14,6 +14,8 @@ What gets deployed to every environment:
 | kube-prometheus-stack | Prometheus Operator, Prometheus, Alertmanager, Grafana, kube-state-metrics, node-exporter | `prometheus-community/kube-prometheus-stack` 82.16.0 |
 | Loki | Log storage and query, Monolithic mode | `grafana-community/loki` 21.6.5 |
 | Alloy | Ships every pod's logs to Loki through the Kubernetes API | `grafana/alloy` 1.16.0 |
+| Velero | Nightly backups and restores of cluster resources and volumes | `vmware-tanzu/velero` 12.2.5 |
+| SeaweedFS | S3-compatible object store for Velero on dev (staging/prod use cloud storage) | `seaweedfs/seaweedfs` 4.56.0 |
 | Platform alerts | Alert rules for GitOps drift, policy enforcement, fixable critical CVEs and the log pipeline, plus ServiceMonitors for ArgoCD and Kyverno | manifests in this repo |
 | Trivy Operator | Continuous vulnerability and config scanning | `aquasecurity/trivy-operator` 0.38.1 |
 | Kyverno policies | 6 validating policies + image signature verification (see below) | manifests in this repo |
@@ -21,7 +23,7 @@ What gets deployed to every environment:
 
 Falco, Vault and Longhorn are in the component list in `platform/values.yaml` but disabled, because each needs something a laptop kind cluster does not have (see the comment on each). An environment turns one on with `enabled: true` in its `platform/envs/<env>.yaml`.
 
-Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD before the check goes green.
+Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets) and a Velero backup-delete-restore drill before the check goes green.
 
 ## Repository layout
 
@@ -48,6 +50,7 @@ base/
 docs/
   local-walkthrough.md    step-by-step local run, verification and troubleshooting
   signing-images.md       how CI signs images so verify-image-signatures admits them
+  backup-and-restore.md   what Velero protects, the restore drill, full cluster loss
 scripts/
   kind-up.sh              create cluster, install ArgoCD, register it as dev, apply root
   wait-for-apps.sh        block until every Application is Synced + Healthy
@@ -65,7 +68,7 @@ renovate.json             automated chart, image and tool bump PRs
 
 Platform tools like Kyverno, Traefik and the Prometheus Operator install cluster-wide CRDs and webhooks, so there is one copy per cluster: environments are clusters, not namespaces. Registering a cluster stays outside git on purpose, because the cluster Secret holds its credentials (`argocd cluster add <ctx> --name staging --label platform.charlmex.io/env=staging`); what runs on it is declared here. Locally, `kind-up.sh` registers ArgoCD's own cluster as `dev`. CI renders and validates staging and prod on every PR and deploys dev to kind.
 
-**Profiles for small machines.** Components marked `heavy` in `platform/values.yaml` (Trivy, Loki and Alloy) are skipped on clusters labelled `platform.charlmex.io/profile=lite`. `PROFILE=lite scripts/kind-up.sh` saves about 2 GB on a laptop.
+**Profiles for small machines.** Components marked `heavy` in `platform/values.yaml` (Trivy, Loki, Alloy, SeaweedFS and Velero) are skipped on clusters labelled `platform.charlmex.io/profile=lite`. `PROFILE=lite scripts/kind-up.sh` saves about 2.5 GB on a laptop.
 
 **Alerts for what the platform promises, routed nowhere yet.** kube-prometheus-stack brings the standard Kubernetes alerts; `base/observability/alerts.yaml` adds the platform's own: an ArgoCD app Degraded or stuck OutOfSync, Kyverno's fail-closed admission controller down, a fixable critical CVE running for over an hour (Trivy only reports vulnerabilities that have a fix, so each one is actionable), and logs no longer reaching Loki. Alertmanager is on, but every route ends at a `null` receiver until there is a real one to page, so alerts are visible in its UI without anyone being woken up by a laptop cluster.
 
@@ -82,6 +85,8 @@ Platform tools like Kyverno, Traefik and the Prometheus Operator install cluster
 **No insecure Traefik API.** The old setup ran Traefik with `--api.insecure=true`, which serves the API and dashboard unauthenticated. Now the dashboard is only bound to Traefik's internal entrypoint, which the Service does not expose; you reach it with a port-forward.
 
 **Every app is fenced in by an AppProject.** ArgoCD's `default` project allows any repo, any namespace and any cluster-scoped kind, so it is emptied. Platform apps use the `platform` project in `bootstrap/projects.yaml`, which only allows the Helm repos of the pinned charts, only the platform namespaces, and an explicit list of cluster-scoped kinds (CRDs, ClusterRoles, webhooks, IngressClass, ValidatingPolicy...). A chart upgrade that suddenly wants a new cluster-scoped kind, or a PR that points an app at an unknown repo, fails the sync instead of slipping through. The root app, the ApplicationSet and the `platform-<env>` apps it generates use a separate `bootstrap` project that can only manage Applications, ApplicationSets and AppProjects in `argocd`. Platform apps may deploy to any registered cluster, but only into the platform namespaces.
+
+**Backups are tested, not assumed.** Velero backs up what git can't recreate (secret store contents, volumes, anything made by hand) every night, to SeaweedFS in the cluster on dev and to another region on staging and prod. CI runs a restore drill on every PR: back up a namespace, delete it, restore it, check the data, print the time it took. SeaweedFS rather than MinIO because MinIO's community edition is in maintenance mode. [docs/backup-and-restore.md](docs/backup-and-restore.md) has the drill and the full-cluster-loss runbook.
 
 **Dependency bumps arrive as PRs.** Renovate watches the chart versions in `platform/values.yaml` (and any per-environment overrides), the ArgoCD and kind node versions in `bootstrap/`, the GitHub Actions (pinned by digest) and the CLI versions in CI. Each bump is a PR that CI renders, validates and deploys to kind, so upgrading is reviewing a green PR and reading the changelog. The kind binary and node image are grouped, as are the Kyverno chart and CLI, because each pair has to move together.
 

@@ -105,6 +105,49 @@ jobs:
           # The ApplicationSet generated the dev app of apps from the cluster label.
           kubectl -n argocd get application platform-dev dev-traefik dev-kyverno-policies
 
+      - name: Backup and restore drill
+        # The point of a backup is the restore. Back up a namespace through
+        # Velero to SeaweedFS, delete it, restore it, and check it came back.
+        run: |
+          set -x
+          bsl_phase() { kubectl -n backup get bsl default -o jsonpath='{.status.phase}'; }
+          for i in $(seq 1 30); do [ "$(bsl_phase)" = Available ] && break; sleep 10; done
+          test "$(bsl_phase)" = Available
+
+          kubectl create namespace dr-drill
+          kubectl -n dr-drill create configmap marker --from-literal=writtenAt="$(date -u +%FT%TZ)"
+          before=$(kubectl -n dr-drill get configmap marker -o jsonpath='{.data.writtenAt}')
+
+          kubectl apply -f - <<EOF
+          apiVersion: velero.io/v1
+          kind: Backup
+          metadata: {name: dr-drill, namespace: backup}
+          spec:
+            includedNamespaces: [dr-drill]
+            storageLocation: default
+            ttl: 1h
+          EOF
+          wait_phase() { for i in $(seq 1 30); do
+              p=$(kubectl -n backup get "$1" -o jsonpath='{.status.phase}')
+              [ "$p" = Completed ] && return 0
+              case "$p" in Failed|PartiallyFailed|FailedValidation) kubectl -n backup get "$1" -o yaml; return 1;; esac
+              sleep 5; done; kubectl -n backup get "$1" -o yaml; return 1; }
+          wait_phase backup/dr-drill
+
+          start=$(date +%s)
+          kubectl delete namespace dr-drill --wait
+          kubectl apply -f - <<EOF
+          apiVersion: velero.io/v1
+          kind: Restore
+          metadata: {name: dr-drill, namespace: backup}
+          spec:
+            backupName: dr-drill
+          EOF
+          wait_phase restore/dr-drill
+          after=$(kubectl -n dr-drill get configmap marker -o jsonpath='{.data.writtenAt}')
+          test "$before" = "$after"
+          echo "Restored in $(( $(date +%s) - start ))s"
+
       - name: Dump state on failure
         if: failure()
         run: |

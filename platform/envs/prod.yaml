@@ -8,6 +8,9 @@ env: prod
 revision: master
 
 components:
+  # Backups go to the cloud's object storage (values/prod/velero.yaml).
+  seaweedfs:
+    enabled: false
   secrets:
     path: base/secrets/stores/aws
   ingress-routes:

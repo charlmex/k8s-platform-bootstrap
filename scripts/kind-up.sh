@@ -37,6 +37,11 @@ if ! kubectl -n platform-secrets get secret grafana-admin >/dev/null 2>&1; then
     --from-literal=admin-user=admin \
     --from-literal=admin-password="$(openssl rand -base64 24)"
 fi
+if ! kubectl -n platform-secrets get secret backup-s3 >/dev/null 2>&1; then
+  kubectl -n platform-secrets create secret generic backup-s3 \
+    --from-literal=access_key="$(openssl rand -hex 10)" \
+    --from-literal=secret_key="$(openssl rand -base64 30)"
+fi
 
 echo "==> Applying the ArgoCD projects"
 # Every Application names one of these projects, so they must exist first.

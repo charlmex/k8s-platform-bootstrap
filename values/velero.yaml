@@ -1,0 +1,74 @@
+# Overrides for the velero chart, shared by every environment. Where backups
+# go is per environment: values/dev/velero.yaml (SeaweedFS in the cluster),
+# values/prod/velero.yaml (cloud object storage).
+# Defaults: https://github.com/vmware-tanzu/helm-charts/blob/main/charts/velero/values.yaml
+#
+# In a GitOps platform most of the cluster can be rebuilt from git, so Velero
+# is there for what git can't recreate: secret store contents, persistent
+# volumes, and anything created by hand. docs/backup-and-restore.md has the
+# restore drill.
+
+# The S3 plugin, for SeaweedFS as much as for AWS. v1.14 pairs with Velero 1.18.
+initContainers:
+  - name: velero-plugin-for-aws
+    image: velero/velero-plugin-for-aws:v1.14.5
+    volumeMounts:
+      - mountPath: /target
+        name: plugins
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+configuration:
+  # Kopia repository maintenance runs as Jobs; require-requests-limits (Deny)
+  # applies to them like to everything else.
+  repositoryMaintenanceJob:
+    repositoryConfigData:
+      global:
+        keepLatestMaintenanceJobs: 3
+        podResources:
+          cpuRequest: 100m
+          memoryRequest: 128Mi
+          memoryLimit: 512Mi
+
+# ArgoCD applies the chart's CRDs itself; the chart's kubectl hook Job that
+# upgrades them would be a second, unpinned writer.
+upgradeCRDs: false
+
+# No CSI snapshot support on kind. Persistent volume data is backed up with
+# the node agent (file-system backup) where it is enabled, see values/prod.
+snapshotsEnabled: false
+deployNodeAgent: false
+
+schedules:
+  # Every night, everything Velero can see except what git rebuilds anyway
+  # is still included: restoring a single namespace from a full backup is
+  # easy, restoring something that was never backed up is not.
+  nightly:
+    disabled: false
+    schedule: "0 2 * * *"
+    useOwnerReferencesInBackup: false
+    template:
+      ttl: 168h
+      excludedNamespaces: [kube-system, kube-public, kube-node-lease]
+      storageLocation: default
+
+metrics:
+  serviceMonitor:
+    enabled: true

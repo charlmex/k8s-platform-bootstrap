@@ -86,3 +86,27 @@ spec:
             description: >-
               Check Alloy (kubectl -n logging logs deploy/alloy) and Loki
               (kubectl -n logging logs statefulset/loki).
+
+    - name: backup
+      rules:
+        - alert: VeleroBackupFailed
+          expr: increase(velero_backup_failure_total[1h]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "A Velero backup failed (schedule {{ $labels.schedule }})"
+            description: >-
+              kubectl -n backup get backups --sort-by=.metadata.creationTimestamp
+              shows which one; describe it for the error. A backup that fails
+              silently is only discovered on the day it's needed.
+        - alert: VeleroNoRecentBackup
+          # The nightly schedule runs at 02:00; 36h allows one missed run
+          # before anyone is told.
+          expr: time() - velero_backup_last_successful_timestamp{schedule!=""} > 36 * 3600
+          labels:
+            severity: warning
+          annotations:
+            summary: "No successful {{ $labels.schedule }} backup for over 36 hours"
+            description: >-
+              Check the schedule (kubectl -n backup get schedules) and the
+              backup storage location (kubectl -n backup get bsl).
