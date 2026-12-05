@@ -21,6 +21,10 @@ extraArgs:
   - --provider=keycloak-oidc
   - --oidc-issuer-url=http://keycloak.localhost/realms/platform
   - --code-challenge-method=S256
+  # The keycloak-oidc provider asks for a "groups" scope by default, which
+  # Keycloak rejects as unknown; the clients' group mapper puts the groups
+  # claim in the token without it.
+  - --scope=openid email profile
   # Trust X-Forwarded-Host/-Uri from Traefik to build the callback URL and
   # the redirect back to the page that was asked for.
   - --reverse-proxy=true

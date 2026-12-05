@@ -130,9 +130,13 @@ jobs:
             page=$(curl -sSL -c "$4" -b "$4" "$1")
             action=$(grep -o 'action="[^"]*login-actions/authenticate[^"]*"' <<<"$page" | head -1 |
               sed 's/^action="//; s/"$//; s/&amp;/\&/g')
-            test -n "$action"
+            if [ -z "$action" ]; then
+              echo "No Keycloak login form at the end of $1:" >&2; head -c 3000 <<<"$page" >&2; return 1
+            fi
             curl -sSL -c "$4" -b "$4" --data-urlencode "username=$2" --data-urlencode "password=$3" "$action"
           }
+          # $1 what to look for, $2 the page. Shows the page if it isn't there.
+          expect() { grep -q "$1" <<<"$2" || { echo "Expected '$1', got:" >&2; head -c 3000 <<<"$2" >&2; return 1; }; }
 
           # Unauthenticated requests to a protected UI are sent to Keycloak.
           for host in prometheus alertmanager traefik seaweedfs; do
@@ -142,15 +146,16 @@ jobs:
 
           # oauth2-proxy: log in once, the Keycloak session covers the others.
           admin=$(mktemp)
-          (set +x; sso_login http://prometheus.localhost/-/ready platform-admin "$admin_pw" "$admin") |
-            grep -q 'Prometheus Server is Ready'
+          page=$(set +x; sso_login http://prometheus.localhost/-/ready platform-admin "$admin_pw" "$admin")
+          expect 'Prometheus Server is Ready' "$page"
           curl -fsSL -c "$admin" -b "$admin" http://alertmanager.localhost/-/ready | grep -qx OK
           test "$(curl -sSL -c "$admin" -b "$admin" -o /dev/null -w '%{http_code}' http://traefik.localhost/dashboard/)" = 200
           test "$(curl -sSL -c "$admin" -b "$admin" -o /dev/null -w '%{http_code}' http://seaweedfs.localhost/)" = 200
 
           # Grafana: platform-admins are Admin, everyone else Viewer.
           g_admin=$(mktemp); g_dev=$(mktemp)
-          (set +x; sso_login http://grafana.localhost/login/generic_oauth platform-admin "$admin_pw" "$g_admin") >/dev/null
+          page=$(set +x; sso_login http://grafana.localhost/login/generic_oauth platform-admin "$admin_pw" "$g_admin")
+          expect 'grafana' "$page"
           curl -fsS -b "$g_admin" http://grafana.localhost/api/user/orgs | jq -e '.[0].role == "Admin"'
           (set +x; sso_login http://grafana.localhost/login/generic_oauth developer "$dev_pw" "$g_dev") >/dev/null
           curl -fsS -b "$g_dev" http://grafana.localhost/api/user/orgs | jq -e '.[0].role == "Viewer"'
@@ -158,7 +163,8 @@ jobs:
           # ArgoCD: groups arrive, platform-admins may change things, others only look.
           a_admin=$(mktemp); a_dev=$(mktemp)
           login_url='http://argocd.localhost/auth/login?return_url=http%3A%2F%2Fargocd.localhost%2Fapplications'
-          (set +x; sso_login "$login_url" platform-admin "$admin_pw" "$a_admin") >/dev/null
+          page=$(set +x; sso_login "$login_url" platform-admin "$admin_pw" "$a_admin")
+          expect 'Argo CD' "$page"
           curl -fsS -b "$a_admin" http://argocd.localhost/api/v1/session/userinfo |
             jq -e '.loggedIn and (.groups | index("platform-admins"))'
           curl -fsS -b "$a_admin" http://argocd.localhost/api/v1/account/can-i/clusters/create/x | jq -e '.value == "yes"'
