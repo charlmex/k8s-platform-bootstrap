@@ -1,0 +1,32 @@
+# Staging: back up to S3 in another region, authenticated with IRSA (annotate
+# the service account with the IAM role), and back up persistent volume data
+# with the node agent's file-system backup.
+configuration:
+  backupStorageLocation:
+    - name: default
+      default: true
+      provider: aws
+      bucket: example-platform-backups
+      config:
+        region: eu-west-1
+  # Back up every pod volume with the node agent (file-system backup), not
+  # only annotated ones.
+  defaultVolumesToFsBackup: true
+credentials:
+  useSecret: false
+serviceAccount:
+  server:
+    annotations: {}
+      # eks.amazonaws.com/role-arn: arn:aws:iam::<account>:role/<velero-role>
+deployNodeAgent: true
+nodeAgent:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+schedules:
+  nightly:
+    template:
+      ttl: 168h

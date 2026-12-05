@@ -64,6 +64,8 @@ spec:
     - https://grafana-community.github.io/helm-charts
     - https://grafana.github.io/helm-charts
     - https://charts.external-secrets.io
+    - https://seaweedfs.github.io/seaweedfs/helm
+    - https://vmware-tanzu.github.io/helm-charts
     # disabled by default
     - https://falcosecurity.github.io/charts
     - https://helm.releases.hashicorp.com
@@ -78,6 +80,7 @@ spec:
     - {server: '*', namespace: logging}
     - {server: '*', namespace: external-secrets}
     - {server: '*', namespace: platform-secrets}
+    - {server: '*', namespace: backup}
     # kube-prometheus-stack creates Services in kube-system to scrape CoreDNS
     # and the kubelet.
     - {server: '*', namespace: kube-system}

@@ -10,7 +10,8 @@ Tested on Ubuntu under WSL2 with Docker Engine, kind v0.33.0 and kubectl v1.37.
 - [3. Check the UIs](#3-check-the-uis)
 - [4. Test the Kyverno policies](#4-test-the-kyverno-policies)
 - [5. Read the Trivy reports](#5-read-the-trivy-reports)
-- [6. Tear down](#6-tear-down)
+- [6. Run a restore drill](#6-run-a-restore-drill)
+- [7. Tear down](#7-tear-down)
 - [Troubleshooting](#troubleshooting)
 
 ## 0. Prerequisites
@@ -129,15 +130,15 @@ The child apps are ordered with sync waves:
 |---|---|---|
 | -2 | `dev-external-secrets` | Later waves read the Secrets it creates |
 | -1 | `dev-traefik`, `dev-kyverno`, `dev-secrets` | They install CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of |
-| 0 | `dev-kube-prometheus-stack` | Installs the `ServiceMonitor` and `PrometheusRule` CRDs |
-| 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy) |
+| 0 | `dev-kube-prometheus-stack`, `dev-seaweedfs` | Installs the `ServiceMonitor` and `PrometheusRule` CRDs |
+| 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts`, `dev-velero` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy) |
 | 2 | `dev-alloy` | Ships logs to Loki, so it starts once Loki is Healthy |
 
 You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Kyverno pods are a few minutes older than the monitoring pods, then Trivy and Loki appear, and Alloy last.
 
 The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
 
-**Expected:** 13 Applications `Synced  Healthy`: `root`, `platform-dev` and the 11 `dev-*` components (8 with `PROFILE=lite`, which skips Trivy, Loki and Alloy).
+**Expected:** 15 Applications `Synced  Healthy`: `root`, `platform-dev` and the 13 `dev-*` components (8 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS and Velero).
 
 ## 3. Check the UIs
 
@@ -258,7 +259,11 @@ The config audit reports make a good contrast: a bare `kubectl create deployment
 
 Note that chart and app versions differ: the `trivy-operator` chart is pinned at 0.38.1 in git, but the image it runs has its own version number. Version bumps in this repo are always chart versions.
 
-## 6. Tear down
+## 6. Run a restore drill
+
+`kubectl -n backup get bsl` should show the `default` backup location `Available` (Velero can reach SeaweedFS). Then follow [the restore drill](backup-and-restore.md#the-restore-drill): back up a namespace, delete it, restore it, and time it.
+
+## 7. Tear down
 
 ```bash
 kind delete cluster --name platform

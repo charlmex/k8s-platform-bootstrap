@@ -127,6 +127,30 @@ components:
     path: base/observability
     syncOptions: [SkipDryRunOnMissingResource=true]
 
+  seaweedfs:
+    # S3-compatible object store for Velero on clusters without cloud object
+    # storage. Disabled on staging and prod, which use the cloud's.
+    enabled: true
+    heavy: true
+    wave: 0
+    namespace: backup
+    chart:
+      repoURL: https://seaweedfs.github.io/seaweedfs/helm
+      name: seaweedfs
+      version: 4.56.0
+
+  velero:
+    # Backup and restore of cluster resources and volumes. Where backups go is
+    # per environment: values/<env>/velero.yaml.
+    enabled: true
+    heavy: true
+    wave: 1
+    namespace: backup
+    chart:
+      repoURL: https://vmware-tanzu.github.io/helm-charts
+      name: velero
+      version: 12.2.5
+
   kyverno-policies:
     # Cluster-scoped, but a namespace is still needed for the AppProject's
     # destination check.
