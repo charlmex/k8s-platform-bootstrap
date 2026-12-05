@@ -254,8 +254,11 @@ chartSyncOptions:
   # last-applied-configuration annotation.
   - ServerSideApply=true
 
+# Enough headroom (about 25 minutes) for apps that depend on another
+# app's webhook, e.g. ExternalSecrets waiting for the ESO webhook, when
+# images pull slowly.
 retry:
-  limit: 5
+  limit: 10
   backoff:
     duration: 10s
     factor: 2
