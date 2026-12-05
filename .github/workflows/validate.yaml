@@ -130,8 +130,14 @@ jobs:
           wait_phase() { for i in $(seq 1 30); do
               p=$(kubectl -n backup get "$1" -o jsonpath='{.status.phase}')
               [ "$p" = Completed ] && return 0
-              case "$p" in Failed|PartiallyFailed|FailedValidation) kubectl -n backup get "$1" -o yaml; return 1;; esac
-              sleep 5; done; kubectl -n backup get "$1" -o yaml; return 1; }
+              case "$p" in Failed|PartiallyFailed|FailedValidation) velero_errors "$1"; return 1;; esac
+              sleep 5; done; velero_errors "$1"; return 1; }
+          # Show why a backup or restore did not complete: its status and the
+          # errors Velero logged for it.
+          velero_errors() {
+            kubectl -n backup get "$1" -o yaml
+            kubectl -n backup exec deploy/velero -c velero -- /velero -n backup "${1%%/*}" logs "${1#*/}" | grep -iE 'level=(error|warning)' || true
+            kubectl -n backup logs deploy/velero -c velero | grep -iE 'level=(error|warning)' | tail -40 || true; }
           wait_phase backup/dr-drill
 
           start=$(date +%s)
@@ -154,3 +160,5 @@ jobs:
           kubectl -n argocd get applications -o wide || true
           kubectl get pods -A || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -50 || true
+          kubectl -n backup get bsl,backups,restores -o wide || true
+          kubectl -n backup logs deploy/velero -c velero --tail=100 || true
