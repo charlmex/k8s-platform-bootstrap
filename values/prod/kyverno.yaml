@@ -1,0 +1,12 @@
+# The admission controller sits in the request path of every API write a
+# policy matches, and its webhook is fail-closed. With one replica, a node
+# drain blocks deployments cluster-wide. Three replicas is Kyverno's HA
+# recommendation; the other controllers are not in the request path.
+admissionController:
+  replicas: 3
+backgroundController:
+  replicas: 2
+cleanupController:
+  replicas: 2
+reportsController:
+  replicas: 2

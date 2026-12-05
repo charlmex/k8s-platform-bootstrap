@@ -1,0 +1,143 @@
+# Defaults for every environment. platform/envs/<env>.yaml overrides them, and
+# the ApplicationSet (bootstrap/platform-appset.yaml) sets cluster, env,
+# profile and revision for each registered cluster.
+
+cluster:
+  name: in-cluster
+  server: https://kubernetes.default.svc
+
+env: dev
+
+# full: everything enabled below. lite: skips components marked heavy, for a
+# laptop that can't spare the memory. Set by the cluster's
+# platform.charlmex.io/profile label.
+profile: full
+
+# Where the values files and plain manifests come from. Every component reads
+# them at this revision, so promoting an environment to a new release of the
+# platform is a one-line change to revision in envs/<env>.yaml.
+repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
+revision: master
+
+# One entry per component. A chart component gets its upstream chart at the
+# pinned version plus two values files from this repo:
+#   values/<component>.yaml          shared by every environment
+#   values/<env>/<component>.yaml    this environment's overrides (optional)
+# A path component syncs a directory of manifests (or a kustomize overlay).
+#
+# Waves: CRD providers first (-1), then what needs their CRDs. The Application
+# health check in bootstrap/argocd/argocd-cm.yaml makes each wave wait for the
+# previous one to be Healthy, not only applied.
+#
+# To upgrade a chart, bump its version here (Renovate opens these PRs). To try
+# an upgrade on one environment first, set the new version under components
+# in that environment's envs/<env>.yaml.
+components:
+  traefik:
+    # Ingress controller. NodePort on kind, LoadBalancer elsewhere (values/<env>/traefik.yaml).
+    enabled: true
+    wave: -1
+    namespace: traefik
+    chart:
+      repoURL: https://traefik.github.io/charts
+      name: traefik
+      version: 43.0.1
+
+  kyverno:
+    # Policy engine. The policies themselves are the kyverno-policies component.
+    enabled: true
+    wave: -1
+    namespace: kyverno
+    chart:
+      repoURL: https://kyverno.github.io/kyverno/
+      name: kyverno
+      version: 3.9.2
+
+  kube-prometheus-stack:
+    # Prometheus Operator, Prometheus, Grafana, kube-state-metrics, node-exporter.
+    enabled: true
+    wave: 0
+    namespace: monitoring
+    chart:
+      repoURL: https://prometheus-community.github.io/helm-charts
+      name: kube-prometheus-stack
+      version: 82.16.0
+
+  trivy-operator:
+    # Continuous vulnerability and config scanning. Wave 1 because its
+    # ServiceMonitor needs the CRD from kube-prometheus-stack.
+    enabled: true
+    heavy: true
+    wave: 1
+    namespace: trivy-system
+    chart:
+      repoURL: https://aquasecurity.github.io/helm-charts/
+      name: trivy-operator
+      version: 0.38.1
+
+  kyverno-policies:
+    # Cluster-scoped, but a namespace is still needed for the AppProject's
+    # destination check.
+    enabled: true
+    wave: 1
+    namespace: kyverno
+    path: base/security/kyverno-policies
+    syncOptions: [SkipDryRunOnMissingResource=true]
+
+  ingress-routes:
+    # IngressRoutes for the platform UIs, next to the services they route to.
+    # Environments with a real domain point path at their kustomize overlay.
+    enabled: true
+    wave: 1
+    namespace: monitoring
+    path: base/networking/traefik-ingressroutes
+    syncOptions: [SkipDryRunOnMissingResource=true]
+
+  # Off by default: each needs something a laptop kind cluster does not have.
+  falco:
+    # Runtime threat detection. Needs eBPF support in the node's kernel, and
+    # privileged pods: add "falco" to the namespace exclusions in
+    # base/security/kyverno-policies/disallow-privileged-containers.yaml first.
+    enabled: false
+    wave: 0
+    namespace: falco
+    chart:
+      repoURL: https://falcosecurity.github.io/charts
+      name: falco
+      version: 9.2.2
+
+  vault:
+    # Secrets management. Dev-mode values only.
+    enabled: false
+    wave: 0
+    namespace: vault
+    chart:
+      repoURL: https://helm.releases.hashicorp.com
+      name: vault
+      version: 0.35.0
+
+  longhorn:
+    # Distributed block storage. Needs open-iscsi on the nodes, and privileged
+    # pods: add "longhorn-system" to the namespace exclusions in
+    # base/security/kyverno-policies/disallow-privileged-containers.yaml first.
+    enabled: false
+    wave: 0
+    namespace: longhorn-system
+    chart:
+      repoURL: https://charts.longhorn.io
+      name: longhorn
+      version: 1.13.0
+
+# Applied to every component unless it sets its own syncOptions.
+chartSyncOptions:
+  - CreateNamespace=true
+  # kube-prometheus-stack and Kyverno ship CRDs too large for the
+  # last-applied-configuration annotation.
+  - ServerSideApply=true
+
+retry:
+  limit: 5
+  backoff:
+    duration: 10s
+    factor: 2
+    maxDuration: 3m

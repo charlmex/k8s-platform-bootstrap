@@ -1,0 +1,53 @@
+{{- range $name, $c := .Values.components }}
+{{- if and $c.enabled (or (not $c.heavy) (eq $.Values.profile "full")) }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $.Values.env }}-{{ $name }}
+  namespace: argocd
+  labels:
+    platform.charlmex.io/env: {{ $.Values.env | quote }}
+    platform.charlmex.io/component: {{ $name | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $c.wave | quote }}
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io/background
+spec:
+  project: platform
+  destination:
+    server: {{ $.Values.cluster.server }}
+    namespace: {{ $c.namespace }}
+  {{- if $c.chart }}
+  sources:
+    # Upstream chart, pinned in platform/values.yaml. Never vendored.
+    - repoURL: {{ $c.chart.repoURL }}
+      chart: {{ $c.chart.name }}
+      targetRevision: {{ $c.chart.version | quote }}
+      helm:
+        releaseName: {{ $name }}
+        # The per-environment file is optional.
+        ignoreMissingValueFiles: true
+        valueFiles:
+          - $values/values/{{ $name }}.yaml
+          - $values/values/{{ $.Values.env }}/{{ $name }}.yaml
+    # This repo, used only to supply the values files above.
+    - repoURL: {{ $.Values.repoURL }}
+      targetRevision: {{ $.Values.revision }}
+      ref: values
+  {{- else }}
+  source:
+    repoURL: {{ $.Values.repoURL }}
+    targetRevision: {{ $.Values.revision }}
+    path: {{ $c.path }}
+  {{- end }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      {{- toYaml (default $.Values.chartSyncOptions $c.syncOptions) | nindent 6 }}
+    retry:
+      {{- toYaml $.Values.retry | nindent 6 }}
+{{- end }}
+{{- end }}

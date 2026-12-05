@@ -1,23 +1,20 @@
-# App of apps: every Application manifest in clusters/dev is synced from here,
-# and so are the AppProjects that fence them in (bootstrap/projects.yaml).
+# The only Application applied by hand. It keeps the AppProjects and the
+# platform ApplicationSet in sync from git; the ApplicationSet does the rest.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: platform-dev
+  name: root
   namespace: argocd
   finalizers:
     - resources-finalizer.argocd.argoproj.io/background
 spec:
   project: bootstrap
-  sources:
-    - repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
-      targetRevision: master
-      path: clusters/dev
-    - repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
-      targetRevision: master
-      path: bootstrap
-      directory:
-        include: projects.yaml
+  source:
+    repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
+    targetRevision: master
+    path: bootstrap
+    directory:
+      include: '{projects.yaml,platform-appset.yaml}'
   destination:
     server: https://kubernetes.default.svc
     namespace: argocd

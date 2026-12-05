@@ -1,0 +1,9 @@
+# Staging runs on a cluster with a real load balancer: drop the kind NodePorts.
+service:
+  spec:
+    type: LoadBalancer
+ports:
+  web:
+    nodePort: null
+  websecure:
+    nodePort: null

@@ -2,9 +2,9 @@
 
 [![validate](https://github.com/charlmex/k8s-platform-bootstrap/actions/workflows/validate.yaml/badge.svg)](https://github.com/charlmex/k8s-platform-bootstrap/actions/workflows/validate.yaml)
 
-A GitOps bootstrap for a Kubernetes platform: one command brings up a kind cluster, installs ArgoCD, and ArgoCD then builds the rest of the platform from this repo.
+A GitOps bootstrap for a Kubernetes platform: one command brings up a kind cluster, installs ArgoCD, and ArgoCD then builds the rest of the platform from this repo. The same definitions deploy to dev, staging and prod clusters through one ApplicationSet; locally only dev runs, and CI renders and validates all three.
 
-What gets deployed to `clusters/dev`:
+What gets deployed to every environment:
 
 | Component | What it does | Chart (pinned) |
 |---|---|---|
@@ -13,9 +13,9 @@ What gets deployed to `clusters/dev`:
 | kube-prometheus-stack | Prometheus Operator, Prometheus, Grafana, kube-state-metrics, node-exporter | `prometheus-community/kube-prometheus-stack` 82.16.0 |
 | Trivy Operator | Continuous vulnerability and config scanning | `aquasecurity/trivy-operator` 0.38.1 |
 | Kyverno policies | 6 cluster policies (see below) | manifests in this repo |
-| IngressRoutes | `grafana.localhost`, `prometheus.localhost` | manifests in this repo |
+| IngressRoutes | dev: `grafana.localhost`, `prometheus.localhost`; staging/prod: Grafana on its own domain over HTTPS | manifests + kustomize overlays in this repo |
 
-Falco, Vault and Longhorn are defined in `clusters/optional/` but not synced by default, because each needs something a laptop kind cluster does not have (see the comment at the top of each file).
+Falco, Vault and Longhorn are in the component list in `platform/values.yaml` but disabled, because each needs something a laptop kind cluster does not have (see the comment on each). An environment turns one on with `enabled: true` in its `platform/envs/<env>.yaml`.
 
 Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD before the check goes green.
 
@@ -26,29 +26,39 @@ bootstrap/
   kind-config.yaml        kind cluster, NodePorts 30080/30443 mapped to host 80/443
   argocd/                 pinned ArgoCD install (kustomize) + argocd-cm settings + resources
   projects.yaml           ArgoCD AppProjects: default locked, bootstrap, platform
-  root-app.yaml           app of apps, points at clusters/dev and projects.yaml
-clusters/
-  dev/                    one ArgoCD Application per component (synced)
-  optional/               Falco, Vault, Longhorn (not synced)
-values/                   Helm values overrides, one file per chart
+  platform-appset.yaml    one platform-<env> app of apps per registered cluster
+  root-app.yaml           the only Application applied by hand: syncs the two files above
+platform/                 the app of apps as a Helm chart
+  values.yaml             component list: chart, pinned version, wave, namespace
+  envs/<env>.yaml         per-environment overrides (dev, staging, prod)
+values/
+  <chart>.yaml            Helm values shared by every environment
+  <env>/<chart>.yaml      per-environment values (optional)
 base/
-  networking/traefik-ingressroutes/
-  security/kyverno-policies/   policies + `kyverno test` fixtures in tests/
+  networking/traefik-ingressroutes/   dev IngressRoutes (*.localhost)
+  networking/ingressroute-overlays/   staging and prod: own domain, HTTPS, no Prometheus
+  security/kyverno-policies/          policies + `kyverno test` fixtures in tests/
   rbac/
 docs/
   local-walkthrough.md    step-by-step local run, verification and troubleshooting
 scripts/
-  kind-up.sh              create cluster, install ArgoCD, apply the root app
+  kind-up.sh              create cluster, install ArgoCD, register it as dev, apply root
   wait-for-apps.sh        block until every Application is Synced + Healthy
-  render.sh               render every Application to rendered/ like ArgoCD would
-  validate.sh             render + kubeconform + kube-linter + kyverno test
+  render.sh               render every environment to rendered/<env>/ like ArgoCD would
+  validate.sh             helm lint + render + kubeconform + kube-linter + kyverno test
 .github/workflows/validate.yaml
 renovate.json             automated chart, image and tool bump PRs
 ```
 
 ## Design decisions
 
-**Upstream charts, pinned, never vendored.** Each Application uses ArgoCD multi-source: the chart comes straight from the vendor's Helm repo at an exact version, and the values file comes from this repo through a `$values` ref. Upgrading a component is a one-line diff to `targetRevision` that a reviewer can actually read, instead of thousands of lines of copied chart templates. An earlier version of this repo vendored the Traefik and Longhorn charts and it made every upgrade unreviewable.
+**Upstream charts, pinned, never vendored.** Each Application uses ArgoCD multi-source: the chart comes straight from the vendor's Helm repo at an exact version, and the values files come from this repo through a `$values` ref. Upgrading a component is a one-line diff to its `version` in `platform/values.yaml` that a reviewer can actually read, instead of thousands of lines of copied chart templates. An earlier version of this repo vendored the Traefik and Longhorn charts and it made every upgrade unreviewable.
+
+**One definition, many environments.** The `platform` ApplicationSet uses a cluster generator: every cluster registered in ArgoCD with a `platform.charlmex.io/env` label gets a `platform-<env>` app of apps, which is the `platform/` chart rendered with that environment's `envs/<env>.yaml`. It creates one Application per component, named `<env>-<component>`, targeted at that cluster. Environments differ only where they should: values overlays in `values/<env>/` (LoadBalancer instead of NodePort, HA replicas for Kyverno and Traefik, persistent Prometheus with longer retention), an ingress overlay with a real domain, and the git `revision` they read. Promoting prod to a new release of the platform is changing `revision` in `envs/prod.yaml` to a tag that has run on staging; trying a chart upgrade on staging first is overriding its version in `envs/staging.yaml`.
+
+Platform tools like Kyverno, Traefik and the Prometheus Operator install cluster-wide CRDs and webhooks, so there is one copy per cluster: environments are clusters, not namespaces. Registering a cluster stays outside git on purpose, because the cluster Secret holds its credentials (`argocd cluster add <ctx> --name staging --label platform.charlmex.io/env=staging`); what runs on it is declared here. Locally, `kind-up.sh` registers ArgoCD's own cluster as `dev`. CI renders and validates staging and prod on every PR and deploys dev to kind.
+
+**Profiles for small machines.** Components marked `heavy` in `platform/values.yaml` (Trivy today) are skipped on clusters labelled `platform.charlmex.io/profile=lite`. `PROFILE=lite scripts/kind-up.sh` saves about 1 GB on a laptop.
 
 **App of apps with sync waves that actually wait.** Traefik and Kyverno are wave `-1`; the IngressRoutes and policies that need their CRDs are wave `1`. ArgoCD stopped computing health for `Application` resources in v1.8, so by default waves only order the apply. `bootstrap/argocd/argocd-cm.yaml` restores the Application health check so wave `1` waits for wave `-1` to be healthy.
 
@@ -58,9 +68,9 @@ renovate.json             automated chart, image and tool bump PRs
 
 **No insecure Traefik API.** The old setup ran Traefik with `--api.insecure=true`, which serves the API and dashboard unauthenticated. Now the dashboard is only bound to Traefik's internal entrypoint, which the Service does not expose; you reach it with a port-forward.
 
-**Every app is fenced in by an AppProject.** ArgoCD's `default` project allows any repo, any namespace and any cluster-scoped kind, so it is emptied. Platform apps use the `platform` project in `bootstrap/projects.yaml`, which only allows the Helm repos of the pinned charts, only the platform namespaces, and an explicit list of cluster-scoped kinds (CRDs, ClusterRoles, webhooks, IngressClass, ValidatingPolicy...). A chart upgrade that suddenly wants a new cluster-scoped kind, or a PR that points an app at an unknown repo, fails the sync instead of slipping through. The root app has its own `bootstrap` project that can only create Applications and AppProjects in `argocd`.
+**Every app is fenced in by an AppProject.** ArgoCD's `default` project allows any repo, any namespace and any cluster-scoped kind, so it is emptied. Platform apps use the `platform` project in `bootstrap/projects.yaml`, which only allows the Helm repos of the pinned charts, only the platform namespaces, and an explicit list of cluster-scoped kinds (CRDs, ClusterRoles, webhooks, IngressClass, ValidatingPolicy...). A chart upgrade that suddenly wants a new cluster-scoped kind, or a PR that points an app at an unknown repo, fails the sync instead of slipping through. The root app, the ApplicationSet and the `platform-<env>` apps it generates use a separate `bootstrap` project that can only manage Applications, ApplicationSets and AppProjects in `argocd`. Platform apps may deploy to any registered cluster, but only into the platform namespaces.
 
-**Dependency bumps arrive as PRs.** Renovate watches the chart versions in `clusters/`, the ArgoCD and kind node versions in `bootstrap/`, the GitHub Actions (pinned by digest) and the CLI versions in CI. Each bump is a PR that CI renders, validates and deploys to kind, so upgrading is reviewing a green PR and reading the changelog. The kind binary and node image are grouped, as are the Kyverno chart and CLI, because each pair has to move together.
+**Dependency bumps arrive as PRs.** Renovate watches the chart versions in `platform/values.yaml` (and any per-environment overrides), the ArgoCD and kind node versions in `bootstrap/`, the GitHub Actions (pinned by digest) and the CLI versions in CI. Each bump is a PR that CI renders, validates and deploys to kind, so upgrading is reviewing a green PR and reading the changelog. The kind binary and node image are grouped, as are the Kyverno chart and CLI, because each pair has to move together.
 
 **NodePort instead of LoadBalancer on kind.** kind has no cloud load balancer, so a `LoadBalancer` Service stays `<pending>` and ArgoCD reports Traefik as Progressing forever. NodePorts mapped to the host's 80/443 give the same experience locally.
 
@@ -92,7 +102,7 @@ kyverno test base/security/kyverno-policies/tests
 Needs Docker, [kind](https://kind.sigs.k8s.io/) v0.33 and kubectl v1.36 to v1.38, about 6 GB of *available* memory, and free host ports 80 and 443. For the full step-by-step version, with what each stage does, how to verify it, how to test the policies and a troubleshooting table, see [docs/local-walkthrough.md](docs/local-walkthrough.md).
 
 ```bash
-scripts/kind-up.sh
+scripts/kind-up.sh             # or PROFILE=lite scripts/kind-up.sh on a small machine
 scripts/wait-for-apps.sh
 ```
 
@@ -115,9 +125,19 @@ REVISION=my-branch scripts/kind-up.sh
 
 Tear down with `kind delete cluster --name platform`.
 
+## Add a staging or prod cluster
+
+From a machine with the cluster's kube context and the `argocd` CLI logged in to this ArgoCD:
+
+```bash
+argocd cluster add <kube-context> --name staging --label platform.charlmex.io/env=staging
+```
+
+The ApplicationSet picks the label up and creates `platform-staging`, which deploys every component with `platform/envs/staging.yaml` and `values/staging/`. Change the example domain in `base/networking/ingressroute-overlays/<env>/` first, and give the cluster a default StorageClass (Prometheus gets a persistent volume outside dev).
+
 ## Validate without a cluster
 
-Needs helm, yq, kubeconform, kube-linter and the kyverno CLI.
+Needs helm, yq, kubectl, kubeconform, kube-linter and the kyverno CLI. Renders and checks all three environments.
 
 ```bash
 scripts/validate.sh
@@ -125,13 +145,14 @@ scripts/validate.sh
 
 ## Upgrading a component
 
-1. Bump `targetRevision` for the chart in `clusters/dev/<app>.yaml`.
-2. Read the chart's changelog for renamed values and adjust `values/<app>.yaml`.
-3. Open a PR. CI renders the new version, validates it, and deploys it to kind.
+1. Bump the chart's `version` in `platform/values.yaml` (Renovate opens this PR for you).
+2. Read the chart's changelog for renamed values and adjust `values/<chart>.yaml` and any `values/<env>/<chart>.yaml`.
+3. CI renders the new version for every environment, validates it, and deploys dev to kind.
+4. To let staging run it before prod, put the new version under that component in `platform/envs/staging.yaml` first, and move it to `platform/values.yaml` once it has proven itself.
 
 ## Next steps
 
 - Move the Restricted policies to Deny once the charts set a securityContext through values.
 - Loki for logs (the old `loki-stack` chart is deprecated; the replacement is the `loki` chart in single-binary mode).
 - External Secrets or SOPS for anything beyond the Grafana password.
-- An ApplicationSet to stamp out `clusters/<env>` for more than one environment.
+- cert-manager for real certificates on the staging and prod ingress.

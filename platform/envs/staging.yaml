@@ -1,0 +1,15 @@
+# Staging cluster. Register it with:
+#   argocd cluster add <kube-context> --name staging \
+#     --label platform.charlmex.io/env=staging
+# Same components and chart versions as prod, smaller sizing
+# (values/staging/*.yaml). To try a chart upgrade here before prod, override
+# its version, for example:
+#   components:
+#     traefik:
+#       chart: {version: 43.1.0}
+env: staging
+revision: master
+
+components:
+  ingress-routes:
+    path: base/networking/ingressroute-overlays/staging

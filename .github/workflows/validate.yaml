@@ -59,7 +59,7 @@ jobs:
           config: bootstrap/kind-config.yaml
           cluster_name: platform
 
-      - name: Install ArgoCD and sync clusters/dev at this commit
+      - name: Install ArgoCD and sync the platform ApplicationSet at this commit
         env:
           # For a PR, sync the PR's head commit, not master.
           REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -93,6 +93,8 @@ jobs:
           test "$(kubectl -n argocd get appproject default -o jsonpath='{.spec.sourceRepos}')" = "" ||
             test "$(kubectl -n argocd get appproject default -o jsonpath='{.spec.sourceRepos}')" = "[]"
           kubectl -n argocd get appproject platform bootstrap
+          # The ApplicationSet generated the dev app of apps from the cluster label.
+          kubectl -n argocd get application platform-dev dev-traefik dev-kyverno-policies
 
       - name: Dump state on failure
         if: failure()

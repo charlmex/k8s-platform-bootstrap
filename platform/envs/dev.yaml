@@ -1,0 +1,4 @@
+# Local kind cluster (scripts/kind-up.sh registers it with
+# platform.charlmex.io/env=dev). Uses the defaults in platform/values.yaml:
+# *.localhost hosts, NodePort Traefik, single replicas, short retention.
+env: dev

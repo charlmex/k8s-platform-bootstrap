@@ -1,0 +1,12 @@
+# A week of metrics on a persistent volume, enough to compare before and after
+# a change.
+prometheus:
+  prometheusSpec:
+    retention: 7d
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 20Gi

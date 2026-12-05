@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Static checks, run in CI and before pushing:
+#   0. helm lint: the platform chart renders for every environment.
 #   1. kubeconform: every rendered manifest and every manifest in this repo
 #      is valid against the Kubernetes and CRD schemas.
 #   2. kube-linter: the manifests we own (base/) follow best practices.
@@ -12,15 +13,21 @@ cd "$(dirname "$0")/.."
 KUBE_VERSION=${KUBE_VERSION:-1.37.0}
 CRD_SCHEMAS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
+echo "==> helm lint platform"
+for env in platform/envs/*.yaml; do
+  helm lint platform --strict --values "$env"
+done
+
 scripts/render.sh
 
 echo "==> kubeconform"
 # CRD definitions themselves are skipped (they are schemas, not resources).
 # Kinds without a published schema are reported in the summary, not failed.
-# bootstrap/argocd holds kustomize inputs (partial patches), so it is checked
-# through its rendered output instead.
-find rendered clusters bootstrap base -name '*.yaml' \
-    -not -path 'bootstrap/argocd/*' -not -path 'base/security/kyverno-policies/tests/*' -print0 |
+# Kustomize inputs (bootstrap/argocd patches, overlays) are checked through
+# their rendered output instead.
+find rendered bootstrap base -name '*.yaml' \
+    -not -name kustomization.yaml -not -path 'bootstrap/argocd/*' \
+    -not -path 'base/security/kyverno-policies/tests/*' -print0 |
   xargs -0 kubeconform \
     -strict -summary -output text \
     -kubernetes-version "$KUBE_VERSION" \
