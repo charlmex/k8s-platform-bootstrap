@@ -1,0 +1,260 @@
+# Local walkthrough
+
+The README's "Run it locally" section is the short version. This is the long one: every step from a fresh laptop to a fully synced platform, what each stage does and why, how to check it worked, how to see the Kyverno policies and Trivy in action, and the problems you are most likely to hit on the way.
+
+Tested on Ubuntu under WSL2 with Docker Engine, kind v0.33.0 and kubectl v1.37.
+
+- [0. Prerequisites](#0-prerequisites)
+- [1. Create the cluster and install ArgoCD](#1-create-the-cluster-and-install-argocd)
+- [2. Watch the sync waves converge](#2-watch-the-sync-waves-converge)
+- [3. Check the UIs](#3-check-the-uis)
+- [4. Test the Kyverno policies](#4-test-the-kyverno-policies)
+- [5. Read the Trivy reports](#5-read-the-trivy-reports)
+- [6. Tear down](#6-tear-down)
+- [Troubleshooting](#troubleshooting)
+
+## 0. Prerequisites
+
+### Tool versions
+
+```bash
+docker version --format '{{.Server.Version}}'
+kind version
+kubectl version --client
+openssl version
+```
+
+| Tool | Needed | Why |
+|---|---|---|
+| Docker | any recent version, running | kind runs the Kubernetes node as a container |
+| kind | **v0.33.x** | `bootstrap/kind-config.yaml` pins `kindest/node:v1.37.0`, the default image for kind v0.33. Node images are built for a specific kind release, so an older kind binary will most likely fail to boot the node. |
+| kubectl | **v1.36 to v1.38** | Kubernetes supports kubectl within one minor version of the API server (1.37). |
+| openssl | any | `kind-up.sh` uses it to generate the Grafana admin password |
+
+Upgrading on Linux / WSL2 (amd64):
+
+```bash
+# kind
+curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64
+chmod +x ./kind && sudo mv ./kind "$(which kind)"
+
+# kubectl, current stable
+curl -LO "https://dl.k8s.io/release/$(curl -Ls https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+chmod +x kubectl && sudo mv kubectl "$(which kubectl)"
+```
+
+### Memory
+
+The platform needs about 4 to 6 GB once everything is running. Check what is actually **available**, not just the total:
+
+```bash
+free -h | head -2
+```
+
+If "available" is low, find what is using it before you start. Common culprits on a dev machine are other containers and services installed with apt that start at boot (Elasticsearch, Jenkins, databases):
+
+```bash
+docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}'
+ps aux --sort=-rss | head -8
+```
+
+Stop what you don't need for this session (`docker stop <name>`, `sudo systemctl stop <service>`). Nothing is deleted, and you can start them again afterwards.
+
+On WSL2, the VM gets half your RAM by default. To give it more, put this in `C:\Users\<you>\.wslconfig` and run `wsl --shutdown` from PowerShell:
+
+```ini
+[wsl2]
+memory=8GB
+```
+
+### Ports
+
+The kind node maps Traefik's NodePorts 30080/30443 to the host's **80 and 443**. That is what makes `http://grafana.localhost` work without a port-forward, and it means those ports must be free. Port **8080** is used later by the ArgoCD and Traefik port-forwards.
+
+```bash
+sudo ss -ltnp | grep -E ':(80|443|8080) ' || echo "ports free"
+```
+
+If something is listening, the process name tells you what it is. `docker-proxy` means a container is publishing the port (`docker ps`). Anything else, such as `nginx`, `apache2` or `java` (Jenkins defaults to 8080), is a service on the host: `sudo systemctl stop <name>`.
+
+On WSL2, also check the Windows side in PowerShell (IIS is the usual one):
+
+```powershell
+netstat -ano | findstr ":80 :443 :8080"
+```
+
+### Existing clusters
+
+Other local clusters don't conflict with kind as long as they are not running and holding ports or memory. `kind-up.sh` switches your kubectl context to `kind-platform`.
+
+```bash
+kind get clusters
+minikube profile list 2>/dev/null
+kubectl config get-contexts
+```
+
+## 1. Create the cluster and install ArgoCD
+
+```bash
+git clone https://github.com/charlmex/k8s-platform-bootstrap.git
+cd k8s-platform-bootstrap
+scripts/kind-up.sh
+```
+
+It takes about 3 to 5 minutes. In a second terminal, `kubectl get pods -A -w` lets you watch it happen.
+
+What the script does, in order:
+
+1. **Creates the kind cluster** from `bootstrap/kind-config.yaml`: one container that runs a whole Kubernetes node, with 30080/30443 mapped to the host's 80/443. NodePort rather than LoadBalancer because kind has no cloud load balancer: a `LoadBalancer` Service would stay `<pending>` forever and ArgoCD would never report Traefik as Healthy.
+2. **Installs ArgoCD** with `kubectl apply --server-side -k bootstrap/argocd`. The kustomization pulls the official ArgoCD manifest at a pinned version and patches `argocd-cm` with two settings: a health check for `Application` resources (see step 2) and exclusions that keep Kyverno's constantly churning report objects out of ArgoCD. Server-side apply because ArgoCD's CRDs are too large for the `last-applied-configuration` annotation that client-side apply writes.
+3. **Creates the Grafana admin Secret** with a random password from `openssl rand`, straight into the cluster. It never touches git. The chart reads it through `admin.existingSecret`.
+4. **Applies the root app** (`bootstrap/root-app.yaml`). From here on nothing is installed by hand: ArgoCD reads `clusters/dev/` from GitHub and creates one child Application per component.
+
+The script ends by printing the access commands. **Expected:** all ArgoCD pods `Running`, and `application.argoproj.io/platform-dev created`.
+
+## 2. Watch the sync waves converge
+
+```bash
+kubectl -n argocd get applications
+scripts/wait-for-apps.sh
+```
+
+`wait-for-apps.sh` polls every 15 seconds until every Application is `Synced` and `Healthy`, or prints what is stuck after 15 minutes.
+
+The child apps are ordered with sync waves:
+
+| Wave | Apps | Why this order |
+|---|---|---|
+| -1 | `traefik`, `kyverno` | They install CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of |
+| 0 | `kube-prometheus-stack` | Installs the `ServiceMonitor` CRD |
+| 1 | `ingress-routes`, `kyverno-policies`, `trivy-operator` | Need the CRDs above; Trivy's chart creates a `ServiceMonitor` |
+
+You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Kyverno pods are a few minutes older than the monitoring pods, and Trivy appears last.
+
+The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: the root app `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
+
+**Expected:** all 7 Applications (6 children plus `platform-dev`) `Synced  Healthy`.
+
+## 3. Check the UIs
+
+On WSL2, open these in your Windows browser; WSL forwards localhost. `*.localhost` resolves to 127.0.0.1 in browsers and curl, so no `/etc/hosts` edits are needed.
+
+**Grafana:** http://grafana.localhost, user `admin`.
+
+```bash
+kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
+```
+
+Open *Dashboards → Kubernetes / Compute Resources / Cluster*. Real CPU and memory graphs prove the whole chain works: Traefik routes the request to Grafana, Grafana queries Prometheus, Prometheus scrapes node-exporter and kube-state-metrics.
+
+**Prometheus:** http://prometheus.localhost, then *Status → Targets*. Every target should be UP, including `trivy-operator`.
+
+**ArgoCD:** in a spare terminal (the port-forward holds it open):
+
+```bash
+kubectl -n argocd port-forward svc/argocd-server 8080:443
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
+```
+
+Open https://localhost:8080 and accept the self-signed certificate. `platform-dev` shows the app-of-apps tree. Open `kube-prometheus-stack` → *App Details* to see the two sources: the upstream chart at its pinned version, and this repo as `$values`.
+
+**Traefik dashboard:** `kubectl -n traefik port-forward deploy/traefik 8080:8080` (stop the ArgoCD port-forward first, or use another local port such as `8081:8080`), then http://localhost:8080/dashboard/.
+
+## 4. Test the Kyverno policies
+
+Use the `default` namespace; system namespaces and `kyverno` are excluded from the policies.
+
+```bash
+kubectl get validatingpolicies     # all three should be READY true
+```
+
+Break the rules on purpose:
+
+```bash
+# :latest tag -> denied by disallow-latest-tag
+kubectl run t1 --image=nginx:latest
+
+# no tag (implicitly latest) -> denied by disallow-latest-tag
+kubectl run t2 --image=nginx
+
+# privileged -> denied by disallow-privileged-containers
+kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata: {name: t3}
+spec:
+  containers:
+  - name: c
+    image: nginx:1.27
+    securityContext: {privileged: true}
+EOF
+
+# pinned tag, no requests/limits -> allowed, because require-requests-limits is Audit
+kubectl create deployment t4 --image=nginx:1.27
+```
+
+**Expected:** t1, t2 and t3 fail with `admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy ... failed: <message>`. t4 is created.
+
+The `-fail` in the webhook name means it is fail-closed: if Kyverno is down, matching requests are rejected rather than let through unchecked. That is the safer choice, and it is why a production cluster runs the admission controller with 3 replicas (see `values/kyverno.yaml`).
+
+The Audit policy records t4 in a PolicyReport instead of blocking it. Reports are asynchronous, so give it a minute:
+
+```bash
+kubectl get polr -n default
+kubectl get polr -A
+kubectl get polr -n default -o yaml | grep -B2 -A6 'result: fail'
+```
+
+**Expected:** a report each for the t4 Deployment, ReplicaSet and Pod with `FAIL 1`.
+
+The cluster-wide view is the real to-do list for switching `require-requests-limits` to Deny. At the time of writing, everything in `argocd` fails it (the upstream ArgoCD manifest sets no resources and the namespace is not excluded), as do Grafana and Prometheus (some sub-containers don't get resources from `values/kube-prometheus-stack.yaml`). Traefik, Trivy and the rest pass. Flipping the policy to Deny before closing those gaps would block ArgoCD's own pods on their next rollout, which is exactly what running it in Audit first protects against.
+
+The same policies can be tested without a cluster:
+
+```bash
+kyverno test base/security/kyverno-policies/tests
+```
+
+Clean up: `kubectl delete deployment t4`.
+
+## 5. Read the Trivy reports
+
+Trivy Operator scans every running workload. On a laptop it scans one image at a time, so the vulnerability list fills in over 5 to 10 minutes.
+
+```bash
+kubectl get vulnerabilityreports -A -o wide     # CVEs per image
+kubectl get configauditreports -A -o wide       # misconfigurations per workload
+```
+
+Drill into the critical findings of one report:
+
+```bash
+kubectl -n <namespace> get vulnerabilityreport <name> \
+  -o jsonpath='{range .report.vulnerabilities[?(@.severity=="CRITICAL")]}{.vulnerabilityID} {.resource} {.installedVersion} -> {.fixedVersion}{"\n"}{end}'
+```
+
+If a fixed version exists, the fix is a chart bump in `clusters/dev/<app>.yaml`, reviewed and tested in a PR like any other change.
+
+The config audit reports make a good contrast: a bare `kubectl create deployment` (t4) collects several HIGH findings, while Traefik, hardened through `values/traefik.yaml`, has none.
+
+Note that chart and app versions differ: the `trivy-operator` chart is pinned at 0.38.1 in git, but the image it runs has its own version number. Version bumps in this repo are always chart versions.
+
+## 6. Tear down
+
+```bash
+kind delete cluster --name platform
+```
+
+Then start again whatever you stopped in step 0.
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `kind create cluster` fails with "address already in use" / port is already allocated | Something on the host holds port 80 or 443 | See [Ports](#ports) |
+| Node container starts but the cluster never becomes ready | kind binary too old for the pinned node image | Upgrade kind to v0.33.x |
+| Pods `Pending`, `OOMKilled`, or the machine grinds to a halt | Not enough available memory | See [Memory](#memory) |
+| `grafana.localhost` doesn't load | Traefik not Healthy yet, or `ingress-routes` not synced | `kubectl -n argocd get applications`; wait for all Synced + Healthy |
+| An app stuck `OutOfSync` / `Degraded` | Sync error | `kubectl -n argocd get application <app> -o jsonpath='{.status.conditions}{"\n"}{.status.operationState.message}'` or open it in the ArgoCD UI |
+| `kubectl get polr` is empty right after creating a workload | Reports are aggregated asynchronously | Wait a minute and try again |
+| Port-forward fails with "address already in use" on 8080 | Another port-forward, or a local service such as Jenkins | Stop it, or use another local port (`8081:443`) |
