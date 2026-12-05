@@ -63,6 +63,7 @@ spec:
     - https://aquasecurity.github.io/helm-charts/
     - https://grafana-community.github.io/helm-charts
     - https://grafana.github.io/helm-charts
+    - https://charts.external-secrets.io
     # disabled by default
     - https://falcosecurity.github.io/charts
     - https://helm.releases.hashicorp.com
@@ -75,6 +76,8 @@ spec:
     - {server: '*', namespace: monitoring}
     - {server: '*', namespace: trivy-system}
     - {server: '*', namespace: logging}
+    - {server: '*', namespace: external-secrets}
+    - {server: '*', namespace: platform-secrets}
     # kube-prometheus-stack creates Services in kube-system to scrape CoreDNS
     # and the kubelet.
     - {server: '*', namespace: kube-system}
@@ -94,6 +97,8 @@ spec:
     - {group: admissionregistration.k8s.io, kind: ValidatingWebhookConfiguration}
     - {group: networking.k8s.io, kind: IngressClass}
     - {group: policies.kyverno.io, kind: ValidatingPolicy}
+    - {group: policies.kyverno.io, kind: ImageValidatingPolicy}
+    - {group: external-secrets.io, kind: ClusterSecretStore}
     - {group: aquasecurity.github.io, kind: ClusterComplianceReport}
     # Longhorn (disabled by default)
     - {group: storage.k8s.io, kind: StorageClass}

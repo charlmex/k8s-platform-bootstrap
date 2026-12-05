@@ -33,6 +33,26 @@ revision: master
 # an upgrade on one environment first, set the new version under components
 # in that environment's envs/<env>.yaml.
 components:
+  external-secrets:
+    # Turns the ExternalSecrets in base/secrets into Kubernetes Secrets. First,
+    # because charts in later waves read those Secrets.
+    enabled: true
+    wave: -2
+    namespace: external-secrets
+    chart:
+      repoURL: https://charts.external-secrets.io
+      name: external-secrets
+      version: 2.15.0
+
+  secrets:
+    # Which secrets the platform needs, and the store they come from in this
+    # environment (base/secrets/stores/<store>).
+    enabled: true
+    wave: -1
+    namespace: monitoring
+    path: base/secrets/stores/kubernetes
+    syncOptions: [SkipDryRunOnMissingResource=true]
+
   traefik:
     # Ingress controller. NodePort on kind, LoadBalancer elsewhere (values/<env>/traefik.yaml).
     enabled: true

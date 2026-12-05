@@ -1,0 +1,58 @@
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-image-signatures
+  annotations:
+    policies.kyverno.io/title: Verify signatures of our own images
+    policies.kyverno.io/category: Supply Chain Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Images published under ghcr.io/charlmex/ must carry a cosign keyless
+      signature made by a GitHub Actions workflow in one of the charlmex
+      repositories, recorded in the public Rekor log. A tag can be pushed by
+      anyone holding a registry token; a valid signature can only come from
+      CI running on a protected branch or tag. Images are resolved to digests
+      on admission, so what was verified is exactly what runs. Upstream
+      images are covered by Trivy scanning instead. See
+      docs/signing-images.md for the signing side.
+spec:
+  validationActions: [Deny]
+  # Fail closed: if the signature can't be checked (registry or Rekor
+  # unreachable), the Pod is not admitted.
+  failurePolicy: Fail
+  webhookConfiguration:
+    timeoutSeconds: 15
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kube-public, kube-node-lease, local-path-storage, kyverno]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchImageReferences:
+    - glob: "ghcr.io/charlmex/*"
+  validationConfigurations:
+    # Rewrite tags to the verified digest, so a tag moved after admission
+    # can't change what runs.
+    mutateDigest: true
+    required: true
+  attestors:
+    - name: cosign
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: '^https://github\.com/charlmex/[^/]+/\.github/workflows/[^@]+@refs/(heads/(main|master)|tags/.+)$'
+        ctlog:
+          url: https://rekor.sigstore.dev
+  validations:
+    - expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.cosign])).all(e, e > 0)
+      message: >-
+        Images from ghcr.io/charlmex/ must be signed with cosign by a GitHub
+        Actions workflow on main, master or a tag of a charlmex repository.
