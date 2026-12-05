@@ -139,6 +139,14 @@ argocd login argocd.localhost:80 --plaintext --skip-test-tls --sso
 
 ## Troubleshooting
 
+To check single sign-on end to end from a terminal, the way CI does:
+
+```bash
+SSO_PASSWORD=$(kubectl -n platform-secrets get secret sso-users -o jsonpath='{.data.platform-admin}' | base64 -d) \
+  scripts/sso-login.py http://prometheus.localhost/-/ready platform-admin http://alertmanager.localhost/-/ready | jq -c '{url, status}'
+```
+
+
 | Symptom | Fix |
 |---|---|
 | Login to a UI ends on a Keycloak error page "Invalid parameter: redirect_uri" | The UI's URL isn't in its client's `redirectUris` in `platform-realm.json` |

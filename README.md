@@ -23,7 +23,7 @@ What gets deployed to every environment:
 
 Falco, Vault and Longhorn are in the component list in `platform/values.yaml` but disabled, because each needs something a laptop kind cluster does not have (see the comment on each). An environment turns one on with `enabled: true` in its `platform/envs/<env>.yaml`.
 
-Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets) and a Velero backup-delete-restore drill before the check goes green.
+Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets), real Keycloak logins to every UI with the right roles, and a Velero backup-delete-restore drill before the check goes green.
 
 ## Repository layout
 
@@ -57,6 +57,7 @@ scripts/
   kind-up.sh              create cluster, install ArgoCD, register it as dev, apply root
   wait-for-apps.sh        block until every Application is Synced + Healthy
   install-tools.sh        velero + argocd CLIs at the platform's versions
+  sso-login.py            log in through Keycloak like a browser (CI's SSO checks)
   render.sh               render every environment to rendered/<env>/ like ArgoCD would
   validate.sh             helm lint + render + kubeconform + kube-linter + kyverno test
 .github/workflows/validate.yaml
@@ -183,3 +184,4 @@ scripts/validate.sh
 - Loki on object storage for staging and prod, and a real Alertmanager receiver.
 - Route Alertmanager to a real receiver, with its webhook URL as an ExternalSecret.
 - cert-manager for real certificates on the staging and prod ingress.
+- keycloak-config-cli to keep the staging and prod realms in step with `platform-realm.json` after the first import.
