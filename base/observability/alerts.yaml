@@ -1,0 +1,88 @@
+# Platform alerts, on top of the Kubernetes alerts kube-prometheus-stack ships.
+# Each one is something this platform promises: apps converge to git, policy
+# enforcement is up, nothing critical and fixable runs unpatched, logs arrive.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: platform
+  namespace: monitoring
+spec:
+  groups:
+    - name: gitops
+      rules:
+        - alert: ArgoCDAppDegraded
+          expr: argocd_app_info{health_status=~"Degraded|Missing"} == 1
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "ArgoCD app {{ $labels.name }} is {{ $labels.health_status }}"
+            description: >-
+              The app's resources are not healthy in the cluster. Open it in the
+              ArgoCD UI, or: kubectl -n argocd get application {{ $labels.name }} -o yaml
+        - alert: ArgoCDAppOutOfSync
+          expr: argocd_app_info{sync_status="OutOfSync"} == 1
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ArgoCD app {{ $labels.name }} has been OutOfSync for 30 minutes"
+            description: >-
+              The cluster does not match git and automated sync has not fixed it,
+              usually a sync error (policy denial, AppProject restriction, invalid
+              values). The sync result is on the app in the ArgoCD UI.
+
+    - name: policy
+      rules:
+        - alert: KyvernoAdmissionDown
+          expr: absent(up{job="kyverno-svc-metrics"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: Kyverno's admission controller is not reporting
+            description: >-
+              The admission webhook is fail-closed: while it is down, every
+              create or update the policies match is rejected, ArgoCD syncs
+              included. kubectl -n kyverno get pods
+        - alert: KyvernoDenyingRequests
+          expr: sum by (resource_namespace, policy_name) (increase(kyverno_policy_results_total{rule_result="fail", policy_validation_mode="enforce"}[15m])) > 0
+          labels:
+            severity: info
+          annotations:
+            summary: "{{ $labels.policy_name }} blocked requests in {{ $labels.resource_namespace }}"
+            description: >-
+              Not a fault in itself, but worth a look: someone (or ArgoCD) tried
+              to deploy something the policy forbids.
+
+    - name: vulnerabilities
+      rules:
+        - alert: CriticalVulnerabilityWithFix
+          # trivy-operator only reports vulnerabilities that have a fix
+          # (ignoreUnfixed in values/trivy-operator.yaml), so every one of these
+          # is actionable.
+          expr: sum by (namespace, image_repository, image_tag) (trivy_image_vulnerabilities{severity="Critical"}) > 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $value }} fixable critical CVEs in {{ $labels.image_repository }}:{{ $labels.image_tag }} ({{ $labels.namespace }})"
+            description: >-
+              kubectl -n {{ $labels.namespace }} get vulnerabilityreports -o wide
+              lists them. The fix is usually a chart or image bump, which
+              Renovate may already have opened.
+
+    - name: logging
+      rules:
+        - alert: LogsNotArriving
+          # Alloy ships every pod's logs; if Loki has received nothing for 15
+          # minutes, the pipeline is broken somewhere between them.
+          expr: sum(rate(loki_distributor_lines_received_total[15m])) == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Loki has received no log lines for 15 minutes
+            description: >-
+              Check Alloy (kubectl -n logging logs deploy/alloy) and Loki
+              (kubectl -n logging logs statefulset/loki).

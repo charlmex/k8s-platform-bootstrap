@@ -75,6 +75,38 @@ components:
       name: trivy-operator
       version: 0.38.1
 
+  loki:
+    # Log storage and query (Monolithic mode). The chart moved to the
+    # grafana-community repo after 6.55.0.
+    enabled: true
+    heavy: true
+    wave: 1
+    namespace: logging
+    chart:
+      repoURL: https://grafana-community.github.io/helm-charts
+      name: loki
+      version: 21.6.5
+
+  alloy:
+    # Ships every pod's logs to Loki through the Kubernetes API. Wave 2, after
+    # Loki is up to receive them.
+    enabled: true
+    heavy: true
+    wave: 2
+    namespace: logging
+    chart:
+      repoURL: https://grafana.github.io/helm-charts
+      name: alloy
+      version: 1.16.0
+
+  platform-alerts:
+    # Platform alert rules and ServiceMonitors for ArgoCD and Kyverno.
+    enabled: true
+    wave: 1
+    namespace: monitoring
+    path: base/observability
+    syncOptions: [SkipDryRunOnMissingResource=true]
+
   kyverno-policies:
     # Cluster-scoped, but a namespace is still needed for the AppProject's
     # destination check.

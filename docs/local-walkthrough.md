@@ -128,14 +128,15 @@ The child apps are ordered with sync waves:
 | Wave | Apps | Why this order |
 |---|---|---|
 | -1 | `dev-traefik`, `dev-kyverno` | They install CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of |
-| 0 | `dev-kube-prometheus-stack` | Installs the `ServiceMonitor` CRD |
-| 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator` | Need the CRDs above; Trivy's chart creates a `ServiceMonitor` |
+| 0 | `dev-kube-prometheus-stack` | Installs the `ServiceMonitor` and `PrometheusRule` CRDs |
+| 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy) |
+| 2 | `dev-alloy` | Ships logs to Loki, so it starts once Loki is Healthy |
 
-You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Kyverno pods are a few minutes older than the monitoring pods, and Trivy appears last.
+You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Kyverno pods are a few minutes older than the monitoring pods, then Trivy and Loki appear, and Alloy last.
 
 The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
 
-**Expected:** 8 Applications `Synced  Healthy`: `root`, `platform-dev` and the 6 `dev-*` components (5 with `PROFILE=lite`, which skips Trivy).
+**Expected:** 11 Applications `Synced  Healthy`: `root`, `platform-dev` and the 9 `dev-*` components (6 with `PROFILE=lite`, which skips Trivy, Loki and Alloy).
 
 ## 3. Check the UIs
 
@@ -149,7 +150,11 @@ kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-passwor
 
 Open *Dashboards → Kubernetes / Compute Resources / Cluster*. Real CPU and memory graphs prove the whole chain works: Traefik routes the request to Grafana, Grafana queries Prometheus, Prometheus scrapes node-exporter and kube-state-metrics.
 
-**Prometheus:** http://prometheus.localhost, then *Status → Targets*. Every target should be UP, including `trivy-operator`.
+**Logs:** in Grafana, *Explore*, pick the **Loki** datasource and run `{namespace="argocd"}`. You are reading ArgoCD's logs, shipped by Alloy. Try `{namespace="kyverno"} |= "denied"` after the policy tests in step 4.
+
+**Prometheus:** http://prometheus.localhost, then *Status → Targets*. Every target should be UP, including `trivy-operator`, `loki`, `alloy`, `argocd` and `kyverno`. *Alerts* shows the platform rules from `base/observability/alerts.yaml` next to the standard ones.
+
+**Alertmanager:** `kubectl -n monitoring port-forward svc/kube-prometheus-stack-alertmanager 9093`, then http://localhost:9093. `Watchdog` is always firing on purpose: it proves the pipeline from Prometheus to Alertmanager works. Everything goes to a `null` receiver until a real one is configured.
 
 **ArgoCD:** in a spare terminal (the port-forward holds it open):
 

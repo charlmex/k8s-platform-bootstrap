@@ -1,0 +1,102 @@
+# Overrides for the loki chart (grafana-community/helm-charts; the chart moved
+# there from grafana/loki after 6.55.0).
+# Defaults: https://github.com/grafana-community/helm-charts/blob/main/charts/loki/values.yaml
+#
+# Monolithic mode: one pod runs every Loki component, with chunks and index on
+# its own volume. Right for a single dev cluster; staging and prod switch to
+# object storage (values/<env>/loki.yaml once there is a bucket).
+
+deploymentMode: Monolithic
+
+loki:
+  # Single tenant. Multi-tenancy needs an auth proxy in front of Loki.
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2026-01-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  limits_config:
+    retention_period: 72h
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+
+singleBinary:
+  replicas: 1
+  persistence:
+    size: 5Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  extraEnv:
+    # Keep the Go heap under the memory limit.
+    - name: GOMEMLIMIT
+      value: 900MiB
+
+# The rules sidecar loads alerting rules from ConfigMaps into Loki's ruler.
+sidecar:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+# Grafana and Alloy talk to the Loki service directly; no nginx gateway.
+gateway:
+  enabled: false
+# The memcached caches pay off at scale, not on one node.
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+# Synthetic log traffic and helm test pods: not needed here.
+lokiCanary:
+  enabled: false
+test:
+  enabled: false
+
+# Zero the components of the other deployment modes.
+backend:
+  replicas: 0
+read:
+  replicas: 0
+write:
+  replicas: 0
+ingester:
+  replicas: 0
+querier:
+  replicas: 0
+queryFrontend:
+  replicas: 0
+queryScheduler:
+  replicas: 0
+distributor:
+  replicas: 0
+compactor:
+  replicas: 0
+indexGateway:
+  replicas: 0
+bloomGateway:
+  replicas: 0
+bloomPlanner:
+  replicas: 0
+bloomBuilder:
+  replicas: 0
+
+# Loki's own metrics into the cluster Prometheus.
+monitoring:
+  serviceMonitor:
+    enabled: true

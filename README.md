@@ -10,7 +10,10 @@ What gets deployed to every environment:
 |---|---|---|
 | Traefik | Ingress controller | `traefik/traefik` 43.0.1 |
 | Kyverno | Admission policy engine | `kyverno/kyverno` 3.9.2 |
-| kube-prometheus-stack | Prometheus Operator, Prometheus, Grafana, kube-state-metrics, node-exporter | `prometheus-community/kube-prometheus-stack` 82.16.0 |
+| kube-prometheus-stack | Prometheus Operator, Prometheus, Alertmanager, Grafana, kube-state-metrics, node-exporter | `prometheus-community/kube-prometheus-stack` 82.16.0 |
+| Loki | Log storage and query, Monolithic mode | `grafana-community/loki` 21.6.5 |
+| Alloy | Ships every pod's logs to Loki through the Kubernetes API | `grafana/alloy` 1.16.0 |
+| Platform alerts | Alert rules for GitOps drift, policy enforcement, fixable critical CVEs and the log pipeline, plus ServiceMonitors for ArgoCD and Kyverno | manifests in this repo |
 | Trivy Operator | Continuous vulnerability and config scanning | `aquasecurity/trivy-operator` 0.38.1 |
 | Kyverno policies | 6 cluster policies (see below) | manifests in this repo |
 | IngressRoutes | dev: `grafana.localhost`, `prometheus.localhost`; staging/prod: Grafana on its own domain over HTTPS | manifests + kustomize overlays in this repo |
@@ -37,6 +40,7 @@ values/
 base/
   networking/traefik-ingressroutes/   dev IngressRoutes (*.localhost)
   networking/ingressroute-overlays/   staging and prod: own domain, HTTPS, no Prometheus
+  observability/                      platform alert rules + ServiceMonitors for ArgoCD and Kyverno
   security/kyverno-policies/          policies + `kyverno test` fixtures in tests/
   rbac/
 docs/
@@ -58,7 +62,11 @@ renovate.json             automated chart, image and tool bump PRs
 
 Platform tools like Kyverno, Traefik and the Prometheus Operator install cluster-wide CRDs and webhooks, so there is one copy per cluster: environments are clusters, not namespaces. Registering a cluster stays outside git on purpose, because the cluster Secret holds its credentials (`argocd cluster add <ctx> --name staging --label platform.charlmex.io/env=staging`); what runs on it is declared here. Locally, `kind-up.sh` registers ArgoCD's own cluster as `dev`. CI renders and validates staging and prod on every PR and deploys dev to kind.
 
-**Profiles for small machines.** Components marked `heavy` in `platform/values.yaml` (Trivy today) are skipped on clusters labelled `platform.charlmex.io/profile=lite`. `PROFILE=lite scripts/kind-up.sh` saves about 1 GB on a laptop.
+**Profiles for small machines.** Components marked `heavy` in `platform/values.yaml` (Trivy, Loki and Alloy) are skipped on clusters labelled `platform.charlmex.io/profile=lite`. `PROFILE=lite scripts/kind-up.sh` saves about 2 GB on a laptop.
+
+**Alerts for what the platform promises, routed nowhere yet.** kube-prometheus-stack brings the standard Kubernetes alerts; `base/observability/alerts.yaml` adds the platform's own: an ArgoCD app Degraded or stuck OutOfSync, Kyverno's fail-closed admission controller down, a fixable critical CVE running for over an hour (Trivy only reports vulnerabilities that have a fix, so each one is actionable), and logs no longer reaching Loki. Alertmanager is on, but every route ends at a `null` receiver until there is a real one to page, so alerts are visible in its UI without anyone being woken up by a laptop cluster.
+
+**Logs without privileged collectors.** Alloy reads pod logs through the Kubernetes API (`loki.source.kubernetes`) instead of mounting `/var/log` from every node, so it runs as one non-root Deployment with a read-only root filesystem and passes even the Restricted policies. On a large cluster a DaemonSet reading node files scales better; here, not needing hostPath is worth more. Loki runs in Monolithic mode on a 5 Gi volume with 72h retention.
 
 **App of apps with sync waves that actually wait.** Traefik and Kyverno are wave `-1`; the IngressRoutes and policies that need their CRDs are wave `1`. ArgoCD stopped computing health for `Application` resources in v1.8, so by default waves only order the apply. `bootstrap/argocd/argocd-cm.yaml` restores the Application health check so wave `1` waits for wave `-1` to be healthy.
 
@@ -153,6 +161,6 @@ scripts/validate.sh
 ## Next steps
 
 - Move the Restricted policies to Deny once the charts set a securityContext through values.
-- Loki for logs (the old `loki-stack` chart is deprecated; the replacement is the `loki` chart in single-binary mode).
+- Loki on object storage for staging and prod, and a real Alertmanager receiver.
 - External Secrets or SOPS for anything beyond the Grafana password.
 - cert-manager for real certificates on the staging and prod ingress.

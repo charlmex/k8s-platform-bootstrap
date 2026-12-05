@@ -1,0 +1,97 @@
+# Overrides for the alloy chart (grafana/helm-charts).
+# Defaults: https://github.com/grafana/alloy/blob/main/operations/helm/charts/alloy/values.yaml
+#
+# Alloy ships every pod's logs to Loki. It reads them through the Kubernetes
+# API (loki.source.kubernetes) rather than from /var/log on each node, so it
+# runs as a single unprivileged Deployment: no hostPath mounts, no DaemonSet,
+# nothing for disallow-privileged-containers to object to. On a large cluster
+# switch to a DaemonSet reading node files, which scales with the nodes.
+
+controller:
+  type: deployment
+  replicas: 1
+  volumes:
+    extra:
+      # Writable scratch space for Alloy's data path (log positions), since
+      # the root filesystem is read-only.
+      - name: data
+        emptyDir: {}
+
+alloy:
+  # Don't phone home to Grafana Labs.
+  enableReporting: false
+  storagePath: /var/lib/alloy
+  mounts:
+    extra:
+      - name: data
+        mountPath: /var/lib/alloy
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 473
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+  configMap:
+    content: |
+      // Every pod in the cluster, with namespace, pod, container and app labels.
+      discovery.kubernetes "pods" {
+        role = "pod"
+      }
+
+      discovery.relabel "pods" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          target_label  = "app"
+        }
+      }
+
+      loki.source.kubernetes "pods" {
+        targets    = discovery.relabel.pods.output
+        forward_to = [loki.write.default.receiver]
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki.logging.svc:3100/loki/api/v1/push"
+        }
+      }
+
+configReloader:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 50Mi
+    limits:
+      memory: 128Mi
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 473
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+
+# Alloy's own metrics into the cluster Prometheus.
+serviceMonitor:
+  enabled: true
