@@ -113,9 +113,9 @@ jobs:
           kubectl -n argocd get application platform-dev dev-traefik dev-kyverno-policies
 
       - name: Single sign-on
-        # Real browser logins with curl: follow the redirect to Keycloak,
-        # submit its login form, follow the redirects back, then check what
-        # the user got.
+        # Real browser logins (scripts/sso-login.py): follow the redirect to
+        # Keycloak, submit its login form, follow the redirects back, then
+        # check what each user got.
         run: |
           set -x
           secret() { kubectl -n platform-secrets get secret sso-users -o jsonpath="{.data.$1}" | base64 -d; }
@@ -123,20 +123,12 @@ jobs:
           admin_pw=$(secret platform-admin)
           dev_pw=$(secret developer)
           set -x
-          # $1 start URL, $2 user, $3 password, $4 cookie jar. Prints the page
-          # the browser ends up on.
-          sso_login() {
-            local page action
-            page=$(curl -sSL -c "$4" -b "$4" "$1")
-            action=$(grep -o 'action="[^"]*login-actions/authenticate[^"]*"' <<<"$page" | head -1 |
-              sed 's/^action="//; s/"$//; s/&amp;/\&/g')
-            if [ -z "$action" ]; then
-              echo "No Keycloak login form at the end of $1:" >&2; head -c 3000 <<<"$page" >&2; return 1
-            fi
-            curl -sSL -c "$4" -b "$4" --data-urlencode "username=$2" --data-urlencode "password=$3" "$action"
+          # $1 the JSON lines from sso-login.py, $2 the URL, $3 a jq test on
+          # that URL's result. Prints the result if the test fails.
+          check() {
+            jq -e --arg u "$2" "select(.url == \$u) | $3" <<<"$1" >/dev/null ||
+              { echo "Failed: $2 -> $3"; jq -c --arg u "$2" 'select(.url == $u) | .body |= .[:2000]' <<<"$1"; return 1; }
           }
-          # $1 what to look for, $2 the page. Shows the page if it isn't there.
-          expect() { grep -q "$1" <<<"$2" || { echo "Expected '$1', got:" >&2; head -c 3000 <<<"$2" >&2; return 1; }; }
 
           # Unauthenticated requests to a protected UI are sent to Keycloak.
           for host in prometheus alertmanager traefik seaweedfs; do
@@ -144,33 +136,33 @@ jobs:
             [[ $out == "302 http://keycloak.localhost/realms/platform/protocol/openid-connect/auth?"* ]]
           done
 
-          # oauth2-proxy: log in once, the Keycloak session covers the others.
-          admin=$(mktemp)
-          page=$(set +x; sso_login http://prometheus.localhost/-/ready platform-admin "$admin_pw" "$admin")
-          expect 'Prometheus Server is Ready' "$page"
-          curl -fsSL -c "$admin" -b "$admin" http://alertmanager.localhost/-/ready | grep -qx OK
-          test "$(curl -sSL -c "$admin" -b "$admin" -o /dev/null -w '%{http_code}' http://traefik.localhost/dashboard/)" = 200
-          test "$(curl -sSL -c "$admin" -b "$admin" -o /dev/null -w '%{http_code}' http://seaweedfs.localhost/)" = 200
+          # oauth2-proxy: log in once; Keycloak's session lets the others in.
+          out=$(SSO_PASSWORD=$admin_pw scripts/sso-login.py http://prometheus.localhost/-/ready platform-admin \
+            http://alertmanager.localhost/-/ready http://traefik.localhost/dashboard/ http://seaweedfs.localhost/)
+          check "$out" http://prometheus.localhost/-/ready '.status == 200 and (.body | test("Prometheus Server is Ready"))'
+          check "$out" http://alertmanager.localhost/-/ready '.status == 200 and (.body | test("OK"))'
+          check "$out" http://traefik.localhost/dashboard/ '.status == 200 and (.final_url | startswith("http://traefik.localhost/"))'
+          check "$out" http://seaweedfs.localhost/ '.status == 200 and (.final_url | startswith("http://seaweedfs.localhost/"))'
 
           # Grafana: platform-admins are Admin, everyone else Viewer.
-          g_admin=$(mktemp); g_dev=$(mktemp)
-          page=$(set +x; sso_login http://grafana.localhost/login/generic_oauth platform-admin "$admin_pw" "$g_admin")
-          expect 'grafana' "$page"
-          curl -fsS -b "$g_admin" http://grafana.localhost/api/user/orgs | jq -e '.[0].role == "Admin"'
-          (set +x; sso_login http://grafana.localhost/login/generic_oauth developer "$dev_pw" "$g_dev") >/dev/null
-          curl -fsS -b "$g_dev" http://grafana.localhost/api/user/orgs | jq -e '.[0].role == "Viewer"'
+          out=$(SSO_PASSWORD=$admin_pw scripts/sso-login.py http://grafana.localhost/login/generic_oauth platform-admin \
+            http://grafana.localhost/api/user/orgs)
+          check "$out" http://grafana.localhost/api/user/orgs '.body | fromjson | .[0].role == "Admin"'
+          out=$(SSO_PASSWORD=$dev_pw scripts/sso-login.py http://grafana.localhost/login/generic_oauth developer \
+            http://grafana.localhost/api/user/orgs)
+          check "$out" http://grafana.localhost/api/user/orgs '.body | fromjson | .[0].role == "Viewer"'
 
-          # ArgoCD: groups arrive, platform-admins may change things, others only look.
-          a_admin=$(mktemp); a_dev=$(mktemp)
-          login_url='http://argocd.localhost/auth/login?return_url=http%3A%2F%2Fargocd.localhost%2Fapplications'
-          page=$(set +x; sso_login "$login_url" platform-admin "$admin_pw" "$a_admin")
-          expect 'Argo CD' "$page"
-          curl -fsS -b "$a_admin" http://argocd.localhost/api/v1/session/userinfo |
-            jq -e '.loggedIn and (.groups | index("platform-admins"))'
-          curl -fsS -b "$a_admin" http://argocd.localhost/api/v1/account/can-i/clusters/create/x | jq -e '.value == "yes"'
-          (set +x; sso_login "$login_url" developer "$dev_pw" "$a_dev") >/dev/null
-          curl -fsS -b "$a_dev" http://argocd.localhost/api/v1/account/can-i/clusters/create/x | jq -e '.value == "no"'
-          curl -fsS -b "$a_dev" http://argocd.localhost/api/v1/applications | jq -e '.items | length > 10'
+          # ArgoCD: the groups arrive; platform-admins may change things, others only look.
+          login='http://argocd.localhost/auth/login?return_url=http%3A%2F%2Fargocd.localhost%2Fapplications'
+          can_create=http://argocd.localhost/api/v1/account/can-i/clusters/create/x
+          out=$(SSO_PASSWORD=$admin_pw scripts/sso-login.py "$login" platform-admin \
+            http://argocd.localhost/api/v1/session/userinfo "$can_create")
+          check "$out" http://argocd.localhost/api/v1/session/userinfo '.body | fromjson | .loggedIn and (.groups | index("platform-admins"))'
+          check "$out" "$can_create" '.body | fromjson | .value == "yes"'
+          out=$(SSO_PASSWORD=$dev_pw scripts/sso-login.py "$login" developer \
+            "$can_create" http://argocd.localhost/api/v1/applications)
+          check "$out" "$can_create" '.body | fromjson | .value == "no"'
+          check "$out" http://argocd.localhost/api/v1/applications '.body | fromjson | .items | length > 10'
 
       - name: Install the platform CLIs
         run: |

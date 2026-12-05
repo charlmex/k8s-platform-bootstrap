@@ -46,7 +46,7 @@ chmod +x kubectl && sudo mv kubectl "$(which kubectl)"
 
 ### Memory
 
-The platform needs about 4 to 6 GB once everything is running (about 2.5 GB less with `PROFILE=lite scripts/kind-up.sh`, which skips Trivy, Loki, Alloy, SeaweedFS and Velero). Check what is actually **available**, not just the total:
+The platform needs about 5 to 7 GB once everything is running (Keycloak alone takes 0.5 to 1 GB) (about 2.5 GB less with `PROFILE=lite scripts/kind-up.sh`, which skips Trivy, Loki, Alloy, SeaweedFS and Velero). Check what is actually **available**, not just the total:
 
 ```bash
 free -h | head -2
@@ -129,28 +129,30 @@ The child apps are ordered with sync waves:
 | Wave | Apps | Why this order |
 |---|---|---|
 | -2 | `dev-external-secrets` | Later waves read the Secrets it creates |
-| -1 | `dev-traefik`, `dev-kyverno`, `dev-secrets` | They install CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of |
-| 0 | `dev-kube-prometheus-stack`, `dev-seaweedfs` | Installs the `ServiceMonitor` and `PrometheusRule` CRDs |
-| 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts`, `dev-velero` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy) |
+| -1 | `dev-traefik`, `dev-kyverno`, `dev-secrets`, `dev-sso-realm` | CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of; the Secrets and the Keycloak realm Keycloak starts from |
+| 0 | `dev-kube-prometheus-stack`, `dev-seaweedfs`, `dev-keycloak`, `dev-argocd-sso` | The `ServiceMonitor` and `PrometheusRule` CRDs; Keycloak and ArgoCD's OIDC secret |
+| 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts`, `dev-velero`, `dev-oauth2-proxy` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy); oauth2-proxy needs Keycloak up to start |
 | 2 | `dev-alloy` | Ships logs to Loki, so it starts once Loki is Healthy |
 
 You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Kyverno pods are a few minutes older than the monitoring pods, then Trivy and Loki appear, and Alloy last.
 
 The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
 
-**Expected:** 15 Applications `Synced  Healthy`: `root`, `platform-dev` and the 13 `dev-*` components (8 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS and Velero).
+**Expected:** 19 Applications `Synced  Healthy`: `root`, `platform-dev` and the 17 `dev-*` components (12 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS and Velero).
 
 ## 3. Check the UIs
 
 On WSL2, open these in your Windows browser; WSL forwards localhost. `*.localhost` resolves to 127.0.0.1 in browsers and curl, so no `/etc/hosts` edits are needed.
 
-**Grafana:** http://grafana.localhost, user `admin`.
+**Log in once, with Keycloak.** Every UI below sends you to Keycloak (realm `platform`). Use `platform-admin`:
 
 ```bash
-kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo
+kubectl -n platform-secrets get secret sso-users -o jsonpath='{.data.platform-admin}' | base64 -d; echo
 ```
 
-Open *Dashboards → Kubernetes / Compute Resources / Cluster*. Real CPU and memory graphs prove the whole chain works: Traefik routes the request to Grafana, Grafana queries Prometheus, Prometheus scrapes node-exporter and kube-state-metrics.
+After the first login, the other UIs let you straight in. Try `developer` in a private window too: ArgoCD becomes read-only and Grafana makes you a Viewer, because roles come from the Keycloak groups. The local `admin` logins of ArgoCD and Grafana still work as break-glass ([accessing-the-platform.md](accessing-the-platform.md#break-glass-logins)).
+
+**Grafana:** http://grafana.localhost, *Sign in with Keycloak*. Open *Dashboards → Kubernetes / Compute Resources / Cluster*. Real CPU and memory graphs prove the whole chain works: Traefik routes the request to Grafana, Grafana queries Prometheus, Prometheus scrapes node-exporter and kube-state-metrics.
 
 **Logs:** in Grafana, *Explore*, pick the **Loki** datasource and run `{namespace="argocd"}`. You are reading ArgoCD's logs, shipped by Alloy. Try `{namespace="kyverno"} |= "denied"` after the policy tests in step 4.
 
@@ -158,15 +160,13 @@ Open *Dashboards → Kubernetes / Compute Resources / Cluster*. Real CPU and mem
 
 **Alertmanager:** http://alertmanager.localhost. `Watchdog` is always firing on purpose: it proves the pipeline from Prometheus to Alertmanager works. Everything goes to a `null` receiver until a real one is configured.
 
-**ArgoCD:** http://argocd.localhost, user `admin`:
+**ArgoCD:** http://argocd.localhost, *Log in via Keycloak*. *User Info* shows the groups Keycloak sent.
 
-```bash
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
-```
-
-`root` shows the ApplicationSet, `platform-dev` shows the app-of-apps tree. Open `dev-kube-prometheus-stack` → *App Details* to see the two sources: the upstream chart at its pinned version, and this repo as `$values`. *Settings → Projects* shows the `platform`, `bootstrap` and `ingress` projects from `bootstrap/projects.yaml`, with the allowed repos, namespaces and kinds.
+`root` shows the ApplicationSet, `platform-dev` shows the app-of-apps tree. Open `dev-kube-prometheus-stack` → *App Details* to see the two sources: the upstream chart at its pinned version, and this repo as `$values`. *Settings → Projects* shows the `platform`, `bootstrap`, `ingress` and `argocd-secrets` projects from `bootstrap/projects.yaml`, with the allowed repos, namespaces and kinds.
 
 **Traefik dashboard:** http://traefik.localhost/dashboard/ lists every route above and the Service behind it.
+
+**Keycloak:** http://keycloak.localhost/admin is the admin console (user `admin`, password in `platform-secrets/keycloak-admin`). Switch to the `platform` realm to see the users, groups and the three clients from `base/identity/realm/platform-realm.json`. Changes you click here are gone after Keycloak restarts on dev, because git is the source of truth.
 
 **SeaweedFS:** http://seaweedfs.localhost is the file browser of the backup store; `/buckets/velero/` fills up in step 6. Its S3 API at http://s3.localhost answers `AccessDenied` to a browser, because S3 requests must be signed. That's expected.
 

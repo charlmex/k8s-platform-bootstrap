@@ -123,7 +123,7 @@ kyverno test base/security/kyverno-policies/tests
 
 ## Run it locally
 
-Needs Docker, [kind](https://kind.sigs.k8s.io/) v0.33 and kubectl v1.36 to v1.38, about 6 GB of *available* memory, and free host ports 80 and 443. For the full step-by-step version, with what each stage does, how to verify it, how to test the policies and a troubleshooting table, see [docs/local-walkthrough.md](docs/local-walkthrough.md).
+Needs Docker, [kind](https://kind.sigs.k8s.io/) v0.33 and kubectl v1.36 to v1.38, about 7 GB of *available* memory (5 GB with `PROFILE=lite`), and free host ports 80 and 443. For the full step-by-step version, with what each stage does, how to verify it, how to test the policies and a troubleshooting table, see [docs/local-walkthrough.md](docs/local-walkthrough.md).
 
 ```bash
 scripts/kind-up.sh             # or PROFILE=lite scripts/kind-up.sh on a small machine
