@@ -31,38 +31,27 @@ MinIO's community edition went into maintenance mode, with the repository archiv
 
 A backup nobody has restored is a hope, not a backup. CI runs this drill on
 every pull request (the "Backup and restore drill" step in
-`.github/workflows/validate.yaml`). You can run it by hand on your kind
-cluster, with `kubectl` only:
+`.github/workflows/validate.yaml`), with the same commands as below. Run it on
+your kind cluster with the velero CLI (`scripts/install-tools.sh`):
 
 ```bash
+# 0. Velero can reach SeaweedFS
+velero backup-location get                 # default ... Available
+
 # 1. Something to lose
 kubectl create namespace dr-drill
 kubectl -n dr-drill create configmap marker --from-literal=writtenAt="$(date -u +%FT%TZ)"
 
 # 2. Back it up
-kubectl apply -f - <<EOF
-apiVersion: velero.io/v1
-kind: Backup
-metadata: {name: dr-drill, namespace: backup}
-spec:
-  includedNamespaces: [dr-drill]
-  storageLocation: default
-  ttl: 1h
-EOF
-kubectl -n backup get backup dr-drill -w          # wait for Completed
+velero backup create dr-drill --include-namespaces dr-drill --ttl 1h --wait
+velero backup get dr-drill                 # STATUS Completed, ERRORS 0
 
 # 3. Lose it, and start the clock
 date +%T; kubectl delete namespace dr-drill --wait
 
 # 4. Restore it
-kubectl apply -f - <<EOF
-apiVersion: velero.io/v1
-kind: Restore
-metadata: {name: dr-drill, namespace: backup}
-spec:
-  backupName: dr-drill
-EOF
-kubectl -n backup get restore dr-drill -w         # wait for Completed
+velero restore create dr-drill --from-backup dr-drill --wait
+velero restore get dr-drill                # STATUS Completed
 
 # 5. Check, and stop the clock
 kubectl -n dr-drill get configmap marker -o jsonpath='{.data.writtenAt}{"\n"}'; date +%T
@@ -72,9 +61,40 @@ The time between steps 3 and 5 is the restore time for that namespace. CI
 prints it as "Restored in Ns". Measure it again for a real namespace (one with
 a volume, on staging): that is the number to give anyone who asks for an RTO.
 
-With the `velero` CLI the same thing is `velero backup create dr-drill --include-namespaces dr-drill --wait` and `velero restore create --from-backup dr-drill --wait`.
+If a backup or restore ends `PartiallyFailed` or `Failed`, ask Velero why:
 
-Clean up: `kubectl delete namespace dr-drill; kubectl -n backup delete backup/dr-drill restore/dr-drill`.
+```bash
+velero backup describe dr-drill --details
+velero backup logs dr-drill | grep -iE 'level=(error|warning)'
+```
+
+`logs` and `describe --details` download from object storage through
+`s3.localhost` (the backup location's `publicUrl`), so that name has to
+resolve on your machine; install-tools.sh tells you if it doesn't.
+
+Clean up: `kubectl delete namespace dr-drill; velero backup delete dr-drill --confirm`.
+
+### Without the CLI
+
+Backups and restores are Kubernetes objects, so the same drill works with
+`kubectl` alone, and a team that wants every restore reviewed can commit them
+to git. `kubectl get backup` shows no status column, so read the phase
+directly:
+
+```bash
+kubectl apply -f - <<EOF
+apiVersion: velero.io/v1
+kind: Backup
+metadata: {name: dr-drill, namespace: backup}
+spec:
+  includedNamespaces: [dr-drill]
+  storageLocation: default
+  ttl: 1h
+EOF
+kubectl -n backup get backup dr-drill -o jsonpath='{.status.phase}{"\n"}'   # until Completed
+```
+
+A `Restore` with `spec.backupName: dr-drill` works the same way.
 
 ## Full cluster loss
 

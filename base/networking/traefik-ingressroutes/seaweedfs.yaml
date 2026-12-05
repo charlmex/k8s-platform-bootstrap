@@ -1,0 +1,40 @@
+# SeaweedFS, the dev backup store. Dev only: staging and prod don't run it and
+# their overlays delete both routes.
+#
+# http://seaweedfs.localhost is the filer's web UI: browse /buckets/velero/ to
+# see what Velero wrote. It has no login and can delete files, which is fine
+# on a laptop and nowhere else.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: seaweedfs
+  namespace: backup
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`seaweedfs.localhost`)
+      kind: Rule
+      services:
+        - name: seaweedfs-all-in-one
+          port: 8888
+---
+# http://s3.localhost is the S3 API. Every request has to be signed with the
+# keys in platform-secrets/backup-s3, so a browser gets AccessDenied; use the
+# aws CLI or the velero CLI. Velero hands this hostname to its CLI
+# (publicUrl in values/dev/velero.yaml) so `velero backup logs` and
+# `velero backup describe --details` can download from your machine.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: s3
+  namespace: backup
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`s3.localhost`)
+      kind: Rule
+      services:
+        - name: seaweedfs-all-in-one
+          port: 8333

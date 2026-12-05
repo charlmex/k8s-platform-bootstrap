@@ -70,7 +70,7 @@ memory=8GB
 
 ### Ports
 
-The kind node maps Traefik's NodePorts 30080/30443 to the host's **80 and 443**. That is what makes `http://grafana.localhost` work without a port-forward, and it means those ports must be free. Port **8080** is used later by the ArgoCD and Traefik port-forwards.
+The kind node maps Traefik's NodePorts 30080/30443 to the host's **80 and 443**. That is what makes `http://grafana.localhost` work without a port-forward, and it means those ports must be free. Every UI goes through these two ports, so no port-forwards are needed on dev.
 
 ```bash
 sudo ss -ltnp | grep -E ':(80|443|8080) ' || echo "ports free"
@@ -156,18 +156,21 @@ Open *Dashboards → Kubernetes / Compute Resources / Cluster*. Real CPU and mem
 
 **Prometheus:** http://prometheus.localhost, then *Status → Targets*. Every target should be UP, including `trivy-operator`, `loki`, `alloy`, `argocd` and `kyverno`. *Alerts* shows the platform rules from `base/observability/alerts.yaml` next to the standard ones.
 
-**Alertmanager:** `kubectl -n monitoring port-forward svc/kube-prometheus-stack-alertmanager 9093`, then http://localhost:9093. `Watchdog` is always firing on purpose: it proves the pipeline from Prometheus to Alertmanager works. Everything goes to a `null` receiver until a real one is configured.
+**Alertmanager:** http://alertmanager.localhost. `Watchdog` is always firing on purpose: it proves the pipeline from Prometheus to Alertmanager works. Everything goes to a `null` receiver until a real one is configured.
 
-**ArgoCD:** in a spare terminal (the port-forward holds it open):
+**ArgoCD:** http://argocd.localhost, user `admin`:
 
 ```bash
-kubectl -n argocd port-forward svc/argocd-server 8080:443
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
 ```
 
-Open https://localhost:8080 and accept the self-signed certificate. `root` shows the ApplicationSet, `platform-dev` shows the app-of-apps tree. Open `dev-kube-prometheus-stack` → *App Details* to see the two sources: the upstream chart at its pinned version, and this repo as `$values`. *Settings → Projects* shows the `platform` and `bootstrap` projects from `bootstrap/projects.yaml`, with the allowed repos, namespaces and cluster-scoped kinds.
+`root` shows the ApplicationSet, `platform-dev` shows the app-of-apps tree. Open `dev-kube-prometheus-stack` → *App Details* to see the two sources: the upstream chart at its pinned version, and this repo as `$values`. *Settings → Projects* shows the `platform`, `bootstrap` and `ingress` projects from `bootstrap/projects.yaml`, with the allowed repos, namespaces and kinds.
 
-**Traefik dashboard:** `kubectl -n traefik port-forward deploy/traefik 8080:8080` (stop the ArgoCD port-forward first, or use another local port such as `8081:8080`), then http://localhost:8080/dashboard/.
+**Traefik dashboard:** http://traefik.localhost/dashboard/ lists every route above and the Service behind it.
+
+**SeaweedFS:** http://seaweedfs.localhost is the file browser of the backup store; `/buckets/velero/` fills up in step 6. Its S3 API at http://s3.localhost answers `AccessDenied` to a browser, because S3 requests must be signed. That's expected.
+
+**CLIs:** `scripts/install-tools.sh` installs velero and argocd at the platform's versions. Every URL, login and CLI, and what staging and prod expose, is in [accessing-the-platform.md](accessing-the-platform.md).
 
 ## 4. Test the Kyverno policies
 
@@ -261,7 +264,7 @@ Note that chart and app versions differ: the `trivy-operator` chart is pinned at
 
 ## 6. Run a restore drill
 
-`kubectl -n backup get bsl` should show the `default` backup location `Available` (Velero can reach SeaweedFS). Then follow [the restore drill](backup-and-restore.md#the-restore-drill): back up a namespace, delete it, restore it, and time it.
+Install the velero CLI first (`scripts/install-tools.sh`, then add the `/etc/hosts` line it prints, if any). `velero backup-location get` should show `default` as `Available` (Velero can reach SeaweedFS). Then follow [the restore drill](backup-and-restore.md#the-restore-drill): back up a namespace, delete it, restore it, and time it. Watch `backups/dr-drill/` appear in http://seaweedfs.localhost/buckets/velero/ while you do.
 
 ## 7. Tear down
 
@@ -283,4 +286,5 @@ Then start again whatever you stopped in step 0.
 | Sync fails with `... is not permitted in project platform` | A chart (often after an upgrade) wants a repo, namespace or cluster-scoped kind the AppProject doesn't allow | Check it's expected, then add it to `bootstrap/projects.yaml` in the same PR |
 | Sync fails with `denied the request: Policy require-requests-limits failed` | A container (often a new sidecar after a chart upgrade) has no requests or memory limit | Set its resources in `values/<app>.yaml` |
 | `kubectl get polr` is empty right after creating a workload | Reports are aggregated asynchronously | Wait a minute and try again |
-| Port-forward fails with "address already in use" on 8080 | Another port-forward, or a local service such as Jenkins | Stop it, or use another local port (`8081:443`) |
+| `kubectl` suddenly fails with `connection reset by peer` to `127.0.0.1:<port>` | The kind node's API server stopped, almost always out of memory under WSL | `docker ps -a --filter name=platform`; if it exited, `docker start platform-control-plane`, give WSL more memory (see [Memory](#memory)) or use `PROFILE=lite` |
+| velero or argocd CLI: `no such host` for `*.localhost` | Go CLIs don't resolve `*.localhost` like browsers do | `echo '127.0.0.1 argocd.localhost s3.localhost' \| sudo tee -a /etc/hosts` |

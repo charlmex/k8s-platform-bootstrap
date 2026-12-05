@@ -1,0 +1,11 @@
+# argocd-server serves plain HTTP; TLS ends at Traefik in front of it
+# (base/networking/traefik-ingressroutes/argocd.yaml). Without this the server
+# redirects every request to HTTPS and the route loops. On a cluster with a real
+# domain the route is HTTPS-only (websecure), so nothing travels unencrypted
+# outside the cluster network.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cmd-params-cm
+data:
+  server.insecure: "true"

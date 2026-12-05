@@ -7,3 +7,9 @@ ports:
     nodePort: null
   websecure:
     nodePort: null
+
+# Dashboard only on the internal entrypoint, never on the public ones.
+ingressRoute:
+  dashboard:
+    entryPoints: ["traefik"]
+    matchRule: PathPrefix(`/dashboard`) || PathPrefix(`/api`)

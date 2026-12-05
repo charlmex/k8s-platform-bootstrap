@@ -163,7 +163,9 @@ components:
   ingress-routes:
     # IngressRoutes for the platform UIs, next to the services they route to.
     # Environments with a real domain point path at their kustomize overlay.
+    # Its own AppProject, because one route lives in argocd.
     enabled: true
+    project: ingress
     wave: 1
     namespace: monitoring
     path: base/networking/traefik-ingressroutes

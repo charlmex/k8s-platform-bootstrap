@@ -30,8 +30,8 @@ Every pull request is checked by CI: all charts are rendered and validated with 
 ```
 bootstrap/
   kind-config.yaml        kind cluster, NodePorts 30080/30443 mapped to host 80/443
-  argocd/                 pinned ArgoCD install (kustomize) + argocd-cm settings + resources
-  projects.yaml           ArgoCD AppProjects: default locked, bootstrap, platform
+  argocd/                 pinned ArgoCD install (kustomize) + argocd-cm settings + resources + HTTP behind Traefik
+  projects.yaml           ArgoCD AppProjects: default locked, bootstrap, platform, ingress
   platform-appset.yaml    one platform-<env> app of apps per registered cluster
   root-app.yaml           the only Application applied by hand: syncs the two files above
 platform/                 the app of apps as a Helm chart
@@ -41,19 +41,21 @@ values/
   <chart>.yaml            Helm values shared by every environment
   <env>/<chart>.yaml      per-environment values (optional)
 base/
-  networking/traefik-ingressroutes/   dev IngressRoutes (*.localhost)
-  networking/ingressroute-overlays/   staging and prod: own domain, HTTPS, no Prometheus
+  networking/traefik-ingressroutes/   dev IngressRoutes for every UI (*.localhost)
+  networking/ingressroute-overlays/   staging and prod: own domain, HTTPS, only ArgoCD and Grafana
   observability/                      platform alert rules + ServiceMonitors for ArgoCD and Kyverno
   security/kyverno-policies/          policies + `kyverno test` fixtures in tests/
   secrets/                            ExternalSecrets + the secret store per environment
   rbac/
 docs/
+  accessing-the-platform.md  every UI, login and CLI, dev and staging/prod
   local-walkthrough.md    step-by-step local run, verification and troubleshooting
   signing-images.md       how CI signs images so verify-image-signatures admits them
   backup-and-restore.md   what Velero protects, the restore drill, full cluster loss
 scripts/
   kind-up.sh              create cluster, install ArgoCD, register it as dev, apply root
   wait-for-apps.sh        block until every Application is Synced + Healthy
+  install-tools.sh        velero + argocd CLIs at the platform's versions
   render.sh               render every environment to rendered/<env>/ like ArgoCD would
   validate.sh             helm lint + render + kubeconform + kube-linter + kyverno test
 .github/workflows/validate.yaml
@@ -125,16 +127,18 @@ scripts/kind-up.sh             # or PROFILE=lite scripts/kind-up.sh on a small m
 scripts/wait-for-apps.sh
 ```
 
-Then:
+Then open:
 
-| What | How |
-|---|---|
-| Grafana | http://grafana.localhost (user `admin`, password: `kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' \| base64 -d`) |
-| Prometheus | http://prometheus.localhost |
-| ArgoCD | `kubectl -n argocd port-forward svc/argocd-server 8080:443`, then https://localhost:8080 (user `admin`, password: `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' \| base64 -d`) |
-| Traefik dashboard | `kubectl -n traefik port-forward deploy/traefik 8080:8080`, then http://localhost:8080/dashboard/ |
+| What | URL | Login |
+|---|---|---|
+| ArgoCD | http://argocd.localhost | `admin`, password: `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' \| base64 -d` |
+| Grafana | http://grafana.localhost | `admin`, password: `kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' \| base64 -d` |
+| Prometheus | http://prometheus.localhost | |
+| Alertmanager | http://alertmanager.localhost | |
+| Traefik dashboard | http://traefik.localhost/dashboard/ | |
+| SeaweedFS (backup files) | http://seaweedfs.localhost | |
 
-`*.localhost` resolves to 127.0.0.1 in browsers and curl, so no `/etc/hosts` edits are needed.
+`*.localhost` resolves to 127.0.0.1 in browsers and curl, so no `/etc/hosts` edits are needed for these. For the velero and argocd CLIs run `scripts/install-tools.sh`. [docs/accessing-the-platform.md](docs/accessing-the-platform.md) covers every UI and CLI, what is exposed on staging and prod, and the S3 API.
 
 To test a branch instead of `master`:
 

@@ -1,0 +1,18 @@
+# http://argocd.localhost. ArgoCD serves plain HTTP behind Traefik
+# (server.insecure in bootstrap/argocd/argocd-cmd-params-cm.yaml); TLS, where
+# there is any, ends at Traefik. The CLI works through this route too:
+#   argocd login argocd.localhost --grpc-web --plaintext
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: argocd
+  namespace: argocd
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`argocd.localhost`)
+      kind: Rule
+      services:
+        - name: argocd-server
+          port: 80

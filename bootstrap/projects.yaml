@@ -10,6 +10,9 @@
 #   platform   every platform component: pinned chart repos + this repo ->
 #              the platform namespaces on any registered cluster, with an
 #              explicit list of the cluster-scoped kinds the charts may create
+#   ingress    the platform UIs' IngressRoutes: this repo -> IngressRoutes and
+#              Middlewares only, in the namespaces of the services they route
+#              to (argocd included, which platform may not touch)
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -112,3 +115,24 @@ spec:
   namespaceResourceBlacklist:
     - {group: "", kind: ResourceQuota}
     - {group: "", kind: LimitRange}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ingress
+  namespace: argocd
+spec:
+  description: Routes to the platform UIs. IngressRoutes and Middlewares only.
+  sourceRepos:
+    - https://github.com/charlmex/k8s-platform-bootstrap.git
+  # A route lives next to the Service it points at, because Traefik doesn't
+  # follow cross-namespace references by default. That puts one in argocd,
+  # which is why routes have their own project instead of widening platform.
+  destinations:
+    - {server: '*', namespace: argocd}
+    - {server: '*', namespace: monitoring}
+    - {server: '*', namespace: backup}
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: traefik.io, kind: IngressRoute}
+    - {group: traefik.io, kind: Middleware}

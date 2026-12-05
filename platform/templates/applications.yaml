@@ -14,7 +14,7 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io/background
 spec:
-  project: platform
+  project: {{ default "platform" $c.project }}
   destination:
     server: {{ $.Values.cluster.server }}
     namespace: {{ $c.namespace }}

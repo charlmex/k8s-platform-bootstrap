@@ -1,8 +1,15 @@
 # Dev (kind): plain HTTP on *.localhost. Staging and prod use the overlays in
 # ../ingressroute-overlays/, which switch to their own domain over HTTPS and
-# stop exposing Prometheus.
+# expose only the UIs that have their own login (Grafana, ArgoCD).
+#
+# This component runs in the "ingress" AppProject, which may create only
+# IngressRoutes and Middlewares, in the namespaces of the services they route
+# to (bootstrap/projects.yaml).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - grafana.yaml
   - prometheus.yaml
+  - alertmanager.yaml
+  - argocd.yaml
+  - seaweedfs.yaml
