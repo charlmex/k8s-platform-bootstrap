@@ -131,14 +131,14 @@ The child apps are ordered with sync waves:
 | -2 | `dev-external-secrets` | Later waves read the Secrets it creates |
 | -1 | `dev-traefik`, `dev-kyverno`, `dev-secrets`, `dev-sso-realm` | CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of; the Secrets and the Keycloak realm Keycloak starts from |
 | 0 | `dev-kube-prometheus-stack`, `dev-seaweedfs`, `dev-keycloak`, `dev-argocd-sso` | The `ServiceMonitor` and `PrometheusRule` CRDs; Keycloak and ArgoCD's OIDC secret |
-| 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts`, `dev-velero`, `dev-oauth2-proxy` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy); oauth2-proxy needs Keycloak up to start |
+| 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts`, `dev-velero`, `dev-seaweedfs-bucket`, `dev-oauth2-proxy` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy); oauth2-proxy needs Keycloak up, the bucket Job needs SeaweedFS up |
 | 2 | `dev-alloy` | Ships logs to Loki, so it starts once Loki is Healthy |
 
 You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Kyverno pods are a few minutes older than the monitoring pods, then Trivy and Loki appear, and Alloy last.
 
 The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
 
-**Expected:** 19 Applications `Synced  Healthy`: `root`, `platform-dev` and the 17 `dev-*` components (12 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS and Velero).
+**Expected:** 20 Applications `Synced  Healthy`: `root`, `platform-dev` and the 18 `dev-*` components (12 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS, its bucket Job and Velero).
 
 ## 3. Check the UIs
 

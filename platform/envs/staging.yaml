@@ -14,6 +14,8 @@ components:
   # Backups go to the cloud's object storage (values/staging/velero.yaml).
   seaweedfs:
     enabled: false
+  seaweedfs-bucket:
+    enabled: false
   secrets:
     path: base/secrets/stores/aws
   ingress-routes:
