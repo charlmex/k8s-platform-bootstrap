@@ -45,7 +45,7 @@ chmod +x kubectl && sudo mv kubectl "$(which kubectl)"
 
 ### Memory
 
-The platform needs about 4 to 6 GB once everything is running. Check what is actually **available**, not just the total:
+The platform needs about 4 to 6 GB once everything is running (about 1 GB less with `PROFILE=lite scripts/kind-up.sh`, which skips Trivy). Check what is actually **available**, not just the total:
 
 ```bash
 free -h | head -2
@@ -108,9 +108,11 @@ What the script does, in order:
 1. **Creates the kind cluster** from `bootstrap/kind-config.yaml`: one container that runs a whole Kubernetes node, with 30080/30443 mapped to the host's 80/443. NodePort rather than LoadBalancer because kind has no cloud load balancer: a `LoadBalancer` Service would stay `<pending>` forever and ArgoCD would never report Traefik as Healthy.
 2. **Installs ArgoCD** with `kubectl apply --server-side -k bootstrap/argocd`. The kustomization pulls the official ArgoCD manifest at a pinned version and patches `argocd-cm` with two settings: a health check for `Application` resources (see step 2) and exclusions that keep Kyverno's constantly churning report objects out of ArgoCD. Server-side apply because ArgoCD's CRDs are too large for the `last-applied-configuration` annotation that client-side apply writes.
 3. **Creates the Grafana admin Secret** with a random password from `openssl rand`, straight into the cluster. It never touches git. The chart reads it through `admin.existingSecret`.
-4. **Applies the root app** (`bootstrap/root-app.yaml`). From here on nothing is installed by hand: ArgoCD reads `clusters/dev/` from GitHub and creates one child Application per component.
+4. **Applies the AppProjects** (`bootstrap/projects.yaml`), the guard rails every Application runs inside.
+5. **Registers the cluster as `dev`.** It creates an ArgoCD cluster Secret for ArgoCD's own cluster with the labels `platform.charlmex.io/env=dev` and `platform.charlmex.io/profile=full` (or `lite` with `PROFILE=lite`). For a real staging or prod cluster, `argocd cluster add` creates the same kind of Secret, with credentials, which is why it is not in git.
+6. **Applies the root app** (`bootstrap/root-app.yaml`). From here on nothing is installed by hand. The root app syncs the `platform` ApplicationSet, the ApplicationSet sees the `dev` label and generates `platform-dev` (the `platform/` chart with `envs/dev.yaml`), and `platform-dev` creates one Application per component: `dev-traefik`, `dev-kyverno` and so on.
 
-The script ends by printing the access commands. **Expected:** all ArgoCD pods `Running`, and `application.argoproj.io/platform-dev created`.
+The script ends by printing the access commands. **Expected:** all ArgoCD pods `Running`, `secret/cluster-dev created` and `application.argoproj.io/root created`.
 
 ## 2. Watch the sync waves converge
 
@@ -125,15 +127,15 @@ The child apps are ordered with sync waves:
 
 | Wave | Apps | Why this order |
 |---|---|---|
-| -1 | `traefik`, `kyverno` | They install CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of |
-| 0 | `kube-prometheus-stack` | Installs the `ServiceMonitor` CRD |
-| 1 | `ingress-routes`, `kyverno-policies`, `trivy-operator` | Need the CRDs above; Trivy's chart creates a `ServiceMonitor` |
+| -1 | `dev-traefik`, `dev-kyverno` | They install CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of |
+| 0 | `dev-kube-prometheus-stack` | Installs the `ServiceMonitor` CRD |
+| 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator` | Need the CRDs above; Trivy's chart creates a `ServiceMonitor` |
 
 You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Kyverno pods are a few minutes older than the monitoring pods, and Trivy appears last.
 
-The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: the root app `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
+The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
 
-**Expected:** all 7 Applications (6 children plus `platform-dev`) `Synced  Healthy`.
+**Expected:** 8 Applications `Synced  Healthy`: `root`, `platform-dev` and the 6 `dev-*` components (5 with `PROFILE=lite`, which skips Trivy).
 
 ## 3. Check the UIs
 
@@ -156,7 +158,7 @@ kubectl -n argocd port-forward svc/argocd-server 8080:443
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
 ```
 
-Open https://localhost:8080 and accept the self-signed certificate. `platform-dev` shows the app-of-apps tree. Open `kube-prometheus-stack` → *App Details* to see the two sources: the upstream chart at its pinned version, and this repo as `$values`. *Settings → Projects* shows the `platform` and `bootstrap` projects from `bootstrap/projects.yaml`, with the allowed repos, namespaces and cluster-scoped kinds.
+Open https://localhost:8080 and accept the self-signed certificate. `root` shows the ApplicationSet, `platform-dev` shows the app-of-apps tree. Open `dev-kube-prometheus-stack` → *App Details* to see the two sources: the upstream chart at its pinned version, and this repo as `$values`. *Settings → Projects* shows the `platform` and `bootstrap` projects from `bootstrap/projects.yaml`, with the allowed repos, namespaces and cluster-scoped kinds.
 
 **Traefik dashboard:** `kubectl -n traefik port-forward deploy/traefik 8080:8080` (stop the ArgoCD port-forward first, or use another local port such as `8081:8080`), then http://localhost:8080/dashboard/.
 
@@ -239,7 +241,7 @@ kubectl -n <namespace> get vulnerabilityreport <name> \
   -o jsonpath='{range .report.vulnerabilities[?(@.severity=="CRITICAL")]}{.vulnerabilityID} {.resource} {.installedVersion} -> {.fixedVersion}{"\n"}{end}'
 ```
 
-If a fixed version exists, the fix is a chart bump in `clusters/dev/<app>.yaml`, reviewed and tested in a PR like any other change.
+If a fixed version exists, the fix is a chart bump in `platform/values.yaml`, reviewed and tested in a PR like any other change (Renovate usually opens it first).
 
 The config audit reports make a good contrast: a bare `kubectl create deployment` (t5) collects several HIGH findings, while Traefik, hardened through `values/traefik.yaml`, has none.
 
@@ -260,7 +262,7 @@ Then start again whatever you stopped in step 0.
 | `kind create cluster` fails with "address already in use" / port is already allocated | Something on the host holds port 80 or 443 | See [Ports](#ports) |
 | Node container starts but the cluster never becomes ready | kind binary too old for the pinned node image | Upgrade kind to v0.33.x |
 | Pods `Pending`, `OOMKilled`, or the machine grinds to a halt | Not enough available memory | See [Memory](#memory) |
-| `grafana.localhost` doesn't load | Traefik not Healthy yet, or `ingress-routes` not synced | `kubectl -n argocd get applications`; wait for all Synced + Healthy |
+| `grafana.localhost` doesn't load | Traefik not Healthy yet, or `dev-ingress-routes` not synced | `kubectl -n argocd get applications`; wait for all Synced + Healthy |
 | An app stuck `OutOfSync` / `Degraded` | Sync error | `kubectl -n argocd get application <app> -o jsonpath='{.status.conditions}{"\n"}{.status.operationState.message}'` or open it in the ArgoCD UI |
 | Sync fails with `... is not permitted in project platform` | A chart (often after an upgrade) wants a repo, namespace or cluster-scoped kind the AppProject doesn't allow | Check it's expected, then add it to `bootstrap/projects.yaml` in the same PR |
 | Sync fails with `denied the request: Policy require-requests-limits failed` | A container (often a new sidecar after a chart upgrade) has no requests or memory limit | Set its resources in `values/<app>.yaml` |

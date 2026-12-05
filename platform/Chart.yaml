@@ -1,0 +1,8 @@
+apiVersion: v2
+name: platform
+description: >-
+  The platform's app of apps, as a chart. Renders one ArgoCD Application per
+  component for one cluster. bootstrap/platform-appset.yaml installs it once
+  per registered cluster with that cluster's envs/<env>.yaml.
+type: application
+version: 0.1.0

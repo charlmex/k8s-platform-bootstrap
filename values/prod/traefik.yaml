@@ -1,0 +1,22 @@
+# A real load balancer instead of the kind NodePorts, and two replicas spread
+# over nodes so an ingress pod restart is not an outage.
+service:
+  spec:
+    type: LoadBalancer
+ports:
+  web:
+    nodePort: null
+  websecure:
+    nodePort: null
+deployment:
+  replicas: 2
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: traefik

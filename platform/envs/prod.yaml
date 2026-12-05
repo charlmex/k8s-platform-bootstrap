@@ -1,0 +1,12 @@
+# Production cluster. Register it with:
+#   argocd cluster add <kube-context> --name prod \
+#     --label platform.charlmex.io/env=prod
+# HA replicas and persistent metrics (values/prod/*.yaml). Promote a release of
+# the platform by pointing revision at a tag once it has run on staging:
+#   revision: v1.4.0
+env: prod
+revision: master
+
+components:
+  ingress-routes:
+    path: base/networking/ingressroute-overlays/prod

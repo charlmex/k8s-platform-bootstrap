@@ -1,0 +1,66 @@
+# One app of apps per environment. For every cluster registered in ArgoCD with
+# a platform.charlmex.io/env label, this generates platform-<env>: the
+# platform chart (platform/) with that environment's envs/<env>.yaml, which in
+# turn renders one Application per component, targeted at that cluster.
+#
+#   dev       the local kind cluster, registered by scripts/kind-up.sh
+#   staging   argocd cluster add <ctx> --name staging --label platform.charlmex.io/env=staging
+#   prod      argocd cluster add <ctx> --name prod --label platform.charlmex.io/env=prod
+#
+# Clusters are registered (that needs credentials, which never go in git);
+# what runs on them is declared here.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - clusters:
+        selector:
+          matchExpressions:
+            - key: platform.charlmex.io/env
+              operator: In
+              values: [dev, staging, prod]
+  template:
+    metadata:
+      name: 'platform-{{ index .metadata.labels "platform.charlmex.io/env" }}'
+      namespace: argocd
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io/background
+    spec:
+      project: bootstrap
+      source:
+        repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
+        targetRevision: master
+        path: platform
+        helm:
+          valueFiles:
+            - 'envs/{{ index .metadata.labels "platform.charlmex.io/env" }}.yaml'
+          parameters:
+            - name: env
+              value: '{{ index .metadata.labels "platform.charlmex.io/env" }}'
+            - name: cluster.name
+              value: '{{ .name }}'
+            - name: cluster.server
+              value: '{{ .server }}'
+            # full unless the cluster is labelled platform.charlmex.io/profile=lite
+            - name: profile
+              value: '{{ index .metadata.labels "platform.charlmex.io/profile" | default "full" }}'
+      destination:
+        # The generated Applications live in this ArgoCD's namespace; each one
+        # deploys to the cluster set in cluster.server above.
+        server: https://kubernetes.default.svc
+        namespace: argocd
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        retry:
+          limit: 5
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 3m

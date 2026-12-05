@@ -9,12 +9,19 @@
   "labels": [
     "dependencies"
   ],
-  "argocd": {
-    "managerFilePatterns": [
-      "/^clusters/.+\\.yaml$/"
-    ]
-  },
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Charts pinned in the platform chart's component list",
+      "managerFilePatterns": [
+        "/^platform/values\\.yaml$/",
+        "/^platform/envs/.+\\.yaml$/"
+      ],
+      "matchStrings": [
+        "repoURL: (?<registryUrl>\\S+)\\n\\s+name: (?<depName>\\S+)\\n\\s+version: (?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "helm"
+    },
     {
       "customType": "regex",
       "description": "ArgoCD install manifest pinned in the kustomization",
@@ -68,15 +75,15 @@
     },
     {
       "description": "Major chart bumps usually rename values: one PR each, never grouped, flagged for a careful read of the changelog.",
-      "matchManagers": [
-        "argocd"
-      ],
       "matchUpdateTypes": [
         "major"
       ],
       "labels": [
         "dependencies",
         "major"
+      ],
+      "matchDatasources": [
+        "helm"
       ]
     }
   ]

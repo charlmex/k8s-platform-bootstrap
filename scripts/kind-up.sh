@@ -2,6 +2,7 @@
 # Bring up the dev platform on a local kind cluster.
 #
 #   scripts/kind-up.sh                 # create cluster, install ArgoCD, sync master
+#   PROFILE=lite scripts/kind-up.sh    # skip heavy components (less memory)
 #   REVISION=<sha> scripts/kind-up.sh  # sync a branch or commit instead (used by CI)
 #   SKIP_CLUSTER=1 scripts/kind-up.sh  # reuse an existing cluster/context
 #
@@ -11,6 +12,7 @@ cd "$(dirname "$0")/.."
 
 CLUSTER=platform
 REVISION=${REVISION:-}
+PROFILE=${PROFILE:-full}
 
 if [[ -z "${SKIP_CLUSTER:-}" ]]; then
   if ! kind get clusters | grep -qx "$CLUSTER"; then
@@ -38,17 +40,40 @@ echo "==> Applying the ArgoCD projects"
 # The root app keeps them in sync from git afterwards.
 kubectl apply -f bootstrap/projects.yaml
 
+echo "==> Registering this cluster as env=dev, profile=$PROFILE"
+# The platform ApplicationSet generates one app of apps per cluster that has a
+# platform.charlmex.io/env label. Registering a cluster is deliberately not in
+# git: for a real cluster this Secret holds its credentials (argocd cluster add
+# creates it). Here it is ArgoCD's own cluster, which needs none.
+kubectl apply -f - <<EOF
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cluster-dev
+  namespace: argocd
+  labels:
+    argocd.argoproj.io/secret-type: cluster
+    platform.charlmex.io/env: dev
+    platform.charlmex.io/profile: $PROFILE
+stringData:
+  name: dev
+  server: https://kubernetes.default.svc
+  config: '{"tlsClientConfig":{"insecure":false}}'
+EOF
+
 if [[ -z "$REVISION" ]]; then
   echo "==> Applying the root app (tracks master)"
   kubectl apply -f bootstrap/root-app.yaml
 else
-  # The root app would sync clusters/dev from master. To test a branch, apply
-  # the child apps directly with every reference to this repo pointed at it.
-  echo "==> Applying clusters/dev at $REVISION"
-  for f in clusters/dev/*.yaml; do
-    echo "---"
-    sed "s|targetRevision: master|targetRevision: $REVISION|" "$f"
-  done | kubectl apply -f -
+  # The root app would sync the ApplicationSet from master. To test a branch,
+  # apply the ApplicationSet directly with the platform chart, the values files
+  # and the manifests all read at $REVISION. Everything below it (app of apps,
+  # waves, health checks) runs exactly as it does from master.
+  echo "==> Applying the platform ApplicationSet at $REVISION"
+  awk -v rev="$REVISION" '
+    { gsub("targetRevision: master", "targetRevision: " rev); print }
+    /^          parameters:$/ { print "            - name: revision"; print "              value: " rev }
+  ' bootstrap/platform-appset.yaml | kubectl apply -f -
 fi
 
 cat <<MSG

@@ -1,0 +1,35 @@
+# staging: Grafana on its own hostname over HTTPS. Change the domain to yours.
+#
+# Prometheus has no authentication of its own, so outside a laptop it is not
+# exposed at all; use Grafana, or
+#   kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090
+#
+# tls: {} serves Traefik's default certificate until cert-manager issues a
+# real one.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../traefik-ingressroutes
+patches:
+  - target:
+      kind: IngressRoute
+      name: grafana
+    patch: |-
+      - op: replace
+        path: /spec/entryPoints
+        value: [websecure]
+      - op: replace
+        path: /spec/routes/0/match
+        value: Host(`grafana.staging.example.com`)
+      - op: add
+        path: /spec/tls
+        value: {}
+  - target:
+      kind: IngressRoute
+      name: prometheus
+    patch: |-
+      $patch: delete
+      apiVersion: traefik.io/v1alpha1
+      kind: IngressRoute
+      metadata:
+        name: prometheus
