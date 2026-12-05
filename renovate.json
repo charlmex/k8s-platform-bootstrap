@@ -54,6 +54,16 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+\\w+: (?<currentValue>\\S+)"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "CLI versions in scripts, annotated with a '# renovate:' comment (scripts/install-tools.sh)",
+      "managerFilePatterns": [
+        "/^scripts/.+\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\w+=\\$\\{\\w+:-(?<currentValue>[^}]+)\\}"
+      ]
     }
   ],
   "packageRules": [
@@ -85,6 +95,21 @@
       "matchDatasources": [
         "helm"
       ]
+    },
+    {
+      "description": "The ArgoCD install manifest and the argocd CLI move together",
+      "matchDepNames": [
+        "argoproj/argo-cd"
+      ],
+      "groupName": "argocd"
+    },
+    {
+      "description": "Keep the velero CLI in step with the Velero chart (the chart's appVersion is the server version).",
+      "matchDepNames": [
+        "velero",
+        "vmware-tanzu/velero"
+      ],
+      "groupName": "velero"
     }
   ]
 }

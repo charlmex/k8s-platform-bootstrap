@@ -90,9 +90,13 @@ ArgoCD is syncing. Watch it with:
   kubectl -n argocd get applications -w
   scripts/wait-for-apps.sh
 
-ArgoCD UI:   kubectl -n argocd port-forward svc/argocd-server 8080:443  ->  https://localhost:8080
-             user admin, password: kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
-Grafana:     http://grafana.localhost
-             user admin, password: kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
-Prometheus:  http://prometheus.localhost
+Once it's synced (every URL and login: docs/accessing-the-platform.md):
+  ArgoCD        http://argocd.localhost        admin / kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
+  Grafana       http://grafana.localhost       admin / kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
+  Prometheus    http://prometheus.localhost
+  Alertmanager  http://alertmanager.localhost
+  Traefik       http://traefik.localhost/dashboard/
+  SeaweedFS     http://seaweedfs.localhost     (S3 API: http://s3.localhost)
+
+CLIs (velero, argocd): scripts/install-tools.sh
 MSG

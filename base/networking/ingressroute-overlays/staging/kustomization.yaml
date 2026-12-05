@@ -1,8 +1,11 @@
-# staging: Grafana on its own hostname over HTTPS. Change the domain to yours.
+# staging: only the UIs with their own login, on their own hostnames over HTTPS.
+# Change the domain to yours.
 #
-# Prometheus has no authentication of its own, so outside a laptop it is not
-# exposed at all; use Grafana, or
+# Prometheus and Alertmanager have no authentication of their own, so outside
+# a laptop they are not exposed at all; use Grafana, or a port-forward:
 #   kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090
+#   kubectl -n monitoring port-forward svc/kube-prometheus-stack-alertmanager 9093
+# SeaweedFS doesn't run here: Velero writes to cloud object storage.
 #
 # tls: {} serves Traefik's default certificate until cert-manager issues a
 # real one.
@@ -26,6 +29,22 @@ patches:
         value: {}
   - target:
       kind: IngressRoute
+      name: argocd
+    patch: |-
+      - op: replace
+        path: /spec/entryPoints
+        value: [websecure]
+      - op: replace
+        path: /spec/routes/0/match
+        value: Host(`argocd.staging.example.com`)
+      - op: replace
+        path: /spec/routes/1/match
+        value: Host(`argocd.staging.example.com`) && Header(`Content-Type`, `application/grpc`)
+      - op: add
+        path: /spec/tls
+        value: {}
+  - target:
+      kind: IngressRoute
       name: prometheus
     patch: |-
       $patch: delete
@@ -33,3 +52,30 @@ patches:
       kind: IngressRoute
       metadata:
         name: prometheus
+  - target:
+      kind: IngressRoute
+      name: alertmanager
+    patch: |-
+      $patch: delete
+      apiVersion: traefik.io/v1alpha1
+      kind: IngressRoute
+      metadata:
+        name: alertmanager
+  - target:
+      kind: IngressRoute
+      name: seaweedfs
+    patch: |-
+      $patch: delete
+      apiVersion: traefik.io/v1alpha1
+      kind: IngressRoute
+      metadata:
+        name: seaweedfs
+  - target:
+      kind: IngressRoute
+      name: s3
+    patch: |-
+      $patch: delete
+      apiVersion: traefik.io/v1alpha1
+      kind: IngressRoute
+      metadata:
+        name: s3

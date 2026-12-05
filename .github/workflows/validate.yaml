@@ -75,6 +75,12 @@ jobs:
           # Ingress path works end to end (Traefik NodePort -> host port 80).
           curl -fsS --retry 10 --retry-delay 6 --retry-all-errors http://grafana.localhost/api/health
           curl -fsS --retry 10 --retry-delay 6 --retry-all-errors http://prometheus.localhost/-/ready
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors http://alertmanager.localhost/-/ready
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors http://argocd.localhost/healthz
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors -o /dev/null http://traefik.localhost/dashboard/
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors -o /dev/null http://seaweedfs.localhost/
+          # The S3 API answers, and refuses unsigned requests.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://s3.localhost/)" = 403
           # Kyverno actually blocks what it says it blocks.
           if kubectl run latest-test --image=nginx:latest -n default 2>err.txt; then
             echo "Kyverno did not block an image using :latest"; exit 1
@@ -105,51 +111,56 @@ jobs:
           # The ApplicationSet generated the dev app of apps from the cluster label.
           kubectl -n argocd get application platform-dev dev-traefik dev-kyverno-policies
 
+      - name: Install the platform CLIs
+        run: |
+          BIN_DIR="$HOME/.local/bin" scripts/install-tools.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # Go CLIs don't resolve *.localhost on their own (install-tools.sh
+          # prints this line for a laptop too).
+          echo '127.0.0.1 argocd.localhost s3.localhost' | sudo tee -a /etc/hosts
+
+      - name: ArgoCD CLI through the ingress
+        run: |
+          set -x
+          argocd login argocd.localhost:80 --plaintext --skip-test-tls --username admin \
+            --password "$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)"
+          argocd app list
+          argocd app get platform-dev --show-operation | head -20
+
       - name: Backup and restore drill
         # The point of a backup is the restore. Back up a namespace through
-        # Velero to SeaweedFS, delete it, restore it, and check it came back.
+        # Velero to SeaweedFS with the velero CLI, delete it, restore it, and
+        # check it came back.
         run: |
           set -x
           bsl_phase() { kubectl -n backup get bsl default -o jsonpath='{.status.phase}'; }
           for i in $(seq 1 30); do [ "$(bsl_phase)" = Available ] && break; sleep 10; done
           test "$(bsl_phase)" = Available
+          velero backup-location get
 
           kubectl create namespace dr-drill
           kubectl -n dr-drill create configmap marker --from-literal=writtenAt="$(date -u +%FT%TZ)"
           before=$(kubectl -n dr-drill get configmap marker -o jsonpath='{.data.writtenAt}')
 
-          kubectl apply -f - <<EOF
-          apiVersion: velero.io/v1
-          kind: Backup
-          metadata: {name: dr-drill, namespace: backup}
-          spec:
-            includedNamespaces: [dr-drill]
-            storageLocation: default
-            ttl: 1h
-          EOF
-          wait_phase() { for i in $(seq 1 30); do
-              p=$(kubectl -n backup get "$1" -o jsonpath='{.status.phase}')
-              [ "$p" = Completed ] && return 0
-              case "$p" in Failed|PartiallyFailed|FailedValidation) velero_errors "$1"; return 1;; esac
-              sleep 5; done; velero_errors "$1"; return 1; }
-          # Show why a backup or restore did not complete: its status and the
-          # errors Velero logged for it.
-          velero_errors() {
-            kubectl -n backup get "$1" -o yaml
-            kubectl -n backup exec deploy/velero -c velero -- /velero -n backup "${1%%/*}" logs "${1#*/}" | grep -iE 'level=(error|warning)' || true
-            kubectl -n backup logs deploy/velero -c velero | grep -iE 'level=(error|warning)' | tail -40 || true; }
-          wait_phase backup/dr-drill
+          # On failure, show why: the status, and Velero's own error lines.
+          # backup/restore logs download from SeaweedFS through s3.localhost
+          # (the BSL's publicUrl), which also proves that path works.
+          check() {
+            phase=$(velero "$1" get "$2" -o json | jq -r .status.phase)
+            [ "$phase" = Completed ] && return 0
+            velero "$1" describe "$2" --details || true
+            velero "$1" logs "$2" | grep -iE 'level=(error|warning)' || true
+            kubectl -n backup logs deploy/velero -c velero | grep -iE 'level=(error|warning)' | tail -40 || true
+            return 1; }
+
+          velero backup create dr-drill --include-namespaces dr-drill --ttl 1h --wait
+          check backup dr-drill
+          velero backup logs dr-drill | tail -5
 
           start=$(date +%s)
           kubectl delete namespace dr-drill --wait
-          kubectl apply -f - <<EOF
-          apiVersion: velero.io/v1
-          kind: Restore
-          metadata: {name: dr-drill, namespace: backup}
-          spec:
-            backupName: dr-drill
-          EOF
-          wait_phase restore/dr-drill
+          velero restore create dr-drill --from-backup dr-drill --wait
+          check restore dr-drill
           after=$(kubectl -n dr-drill get configmap marker -o jsonpath='{.data.writtenAt}')
           test "$before" = "$after"
           echo "Restored in $(( $(date +%s) - start ))s"

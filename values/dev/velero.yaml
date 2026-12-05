@@ -9,6 +9,10 @@ configuration:
         region: us-east-1
         s3ForcePathStyle: "true"
         s3Url: http://seaweedfs-all-in-one.backup.svc:8333
+        # The address the velero CLI on your machine downloads logs and
+        # details from (signed URLs), through Traefik
+        # (base/networking/traefik-ingressroutes/seaweedfs.yaml).
+        publicUrl: http://s3.localhost
 
 # AWS-style credentials file, rendered by External Secrets from the dev store
 # (base/secrets/stores/kubernetes/backup.yaml).
