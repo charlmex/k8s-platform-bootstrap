@@ -22,7 +22,7 @@ the image that was verified is the one that runs even if the tag moves later.
 ## Signing in CI
 
 Add this to the workflow that builds and pushes the image (for example in the
-patient360 repository). The job needs `id-token: write` to get the OIDC token
+application's repository). The job needs `id-token: write` to get the OIDC token
 and `packages: write` to push the signature next to the image.
 
 ```yaml
@@ -47,18 +47,18 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           push: true
-          tags: ghcr.io/charlmex/patient360:${{ github.ref_name }}
+          tags: ghcr.io/charlmex/demo-app:${{ github.ref_name }}
 
       - uses: sigstore/cosign-installer@v4
 
       # Sign the digest, never a tag: a tag can be moved, a digest can't.
-      - run: cosign sign --yes "ghcr.io/charlmex/patient360@${{ steps.build.outputs.digest }}"
+      - run: cosign sign --yes "ghcr.io/charlmex/demo-app@${{ steps.build.outputs.digest }}"
 ```
 
 Check a signature by hand with the same identity the policy uses:
 
 ```bash
-cosign verify ghcr.io/charlmex/patient360:<tag> \
+cosign verify ghcr.io/charlmex/demo-app:<tag> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github\.com/charlmex/[^/]+/\.github/workflows/[^@]+@refs/(heads/(main|master)|tags/.+)$'
 ```

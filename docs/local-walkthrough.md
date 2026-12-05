@@ -209,8 +209,8 @@ kubectl create deployment t5 --image=nginx:1.27 --dry-run=client -o yaml |
   kubectl apply -f -
 
 # unsigned image from ghcr.io/charlmex -> denied by verify-image-signatures
-kubectl run t6 --image=ghcr.io/charlmex/patient360:0.2.1 \
-  --overrides='{"spec":{"containers":[{"name":"t6","image":"ghcr.io/charlmex/patient360:0.2.1","resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}'
+kubectl run t6 --image=ghcr.io/charlmex/demo-app:0.2.1 \
+  --overrides='{"spec":{"containers":[{"name":"t6","image":"ghcr.io/charlmex/demo-app:0.2.1","resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}'
 ```
 
 **Expected:** t1 to t4 fail with `admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy ... failed: <message>`. t5 is created. t6 fails with `verify-image-signatures`: that image was pushed without a CI signature (see [signing-images.md](signing-images.md)).
