@@ -7,13 +7,16 @@ policies:
   - ../disallow-privileged-containers.yaml
   - ../disallow-latest-tag.yaml
   - ../require-requests-limits.yaml
+  - ../require-run-as-non-root.yaml
+  - ../require-read-only-root-filesystem.yaml
+  - ../restrict-capabilities.yaml
 resources:
   - resources.yaml
 results:
   - policy: disallow-privileged-containers
     isValidatingPolicy: true
     kind: Pod
-    resources: [good-pod, unpinned-pod, latest-pod, registry-port-pod]
+    resources: [good-pod, unpinned-pod, latest-pod, registry-port-pod, hardened-pod]
     result: pass
   - policy: disallow-privileged-containers
     isValidatingPolicy: true
@@ -29,7 +32,7 @@ results:
   - policy: disallow-latest-tag
     isValidatingPolicy: true
     kind: Pod
-    resources: [good-pod, privileged-pod, registry-port-pod]
+    resources: [good-pod, privileged-pod, registry-port-pod, hardened-pod]
     result: pass
   - policy: disallow-latest-tag
     isValidatingPolicy: true
@@ -40,10 +43,60 @@ results:
   - policy: require-requests-limits
     isValidatingPolicy: true
     kind: Pod
-    resources: [good-pod, privileged-pod, latest-pod, registry-port-pod]
+    resources: [good-pod, privileged-pod, latest-pod, registry-port-pod, hardened-pod]
     result: pass
   - policy: require-requests-limits
     isValidatingPolicy: true
     kind: Pod
     resources: [unpinned-pod]
+    result: fail
+
+  # Restricted policies (Audit): a plain pod fails all three, the hardened pod
+  # passes, and a container-level override beats the pod-level default.
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [hardened-pod]
+    result: pass
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [good-pod]
+    result: fail
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Deployment
+    resources: [root-override-deployment]
+    result: fail
+
+  - policy: require-read-only-root-filesystem
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [hardened-pod]
+    result: pass
+  - policy: require-read-only-root-filesystem
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [good-pod]
+    result: fail
+  - policy: require-read-only-root-filesystem
+    isValidatingPolicy: true
+    kind: Deployment
+    resources: [root-override-deployment]
+    result: pass
+
+  - policy: restrict-capabilities
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [hardened-pod]
+    result: pass
+  - policy: restrict-capabilities
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [good-pod]
+    result: fail
+  - policy: restrict-capabilities
+    isValidatingPolicy: true
+    kind: Deployment
+    resources: [root-override-deployment]
     result: fail

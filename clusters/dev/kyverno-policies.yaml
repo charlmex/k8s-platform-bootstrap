@@ -9,9 +9,12 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io/background
 spec:
-  project: default
+  project: platform
   destination:
     server: https://kubernetes.default.svc
+    # The policies are cluster-scoped; a namespace is still needed for the
+    # project's destination check.
+    namespace: kyverno
   source:
     repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
     targetRevision: master

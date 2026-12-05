@@ -12,7 +12,7 @@ What gets deployed to `clusters/dev`:
 | Kyverno | Admission policy engine | `kyverno/kyverno` 3.9.2 |
 | kube-prometheus-stack | Prometheus Operator, Prometheus, Grafana, kube-state-metrics, node-exporter | `prometheus-community/kube-prometheus-stack` 82.16.0 |
 | Trivy Operator | Continuous vulnerability and config scanning | `aquasecurity/trivy-operator` 0.38.1 |
-| Kyverno policies | 3 cluster policies (see below) | manifests in this repo |
+| Kyverno policies | 6 cluster policies (see below) | manifests in this repo |
 | IngressRoutes | `grafana.localhost`, `prometheus.localhost` | manifests in this repo |
 
 Falco, Vault and Longhorn are defined in `clusters/optional/` but not synced by default, because each needs something a laptop kind cluster does not have (see the comment at the top of each file).
@@ -24,8 +24,9 @@ Every pull request is checked by CI: all charts are rendered and validated with 
 ```
 bootstrap/
   kind-config.yaml        kind cluster, NodePorts 30080/30443 mapped to host 80/443
-  argocd/                 pinned ArgoCD install (kustomize) + argocd-cm settings
-  root-app.yaml           app of apps, points at clusters/dev
+  argocd/                 pinned ArgoCD install (kustomize) + argocd-cm settings + resources
+  projects.yaml           ArgoCD AppProjects: default locked, bootstrap, platform
+  root-app.yaml           app of apps, points at clusters/dev and projects.yaml
 clusters/
   dev/                    one ArgoCD Application per component (synced)
   optional/               Falco, Vault, Longhorn (not synced)
@@ -42,6 +43,7 @@ scripts/
   render.sh               render every Application to rendered/ like ArgoCD would
   validate.sh             render + kubeconform + kube-linter + kyverno test
 .github/workflows/validate.yaml
+renovate.json             automated chart, image and tool bump PRs
 ```
 
 ## Design decisions
@@ -56,6 +58,10 @@ scripts/
 
 **No insecure Traefik API.** The old setup ran Traefik with `--api.insecure=true`, which serves the API and dashboard unauthenticated. Now the dashboard is only bound to Traefik's internal entrypoint, which the Service does not expose; you reach it with a port-forward.
 
+**Every app is fenced in by an AppProject.** ArgoCD's `default` project allows any repo, any namespace and any cluster-scoped kind, so it is emptied. Platform apps use the `platform` project in `bootstrap/projects.yaml`, which only allows the Helm repos of the pinned charts, only the platform namespaces, and an explicit list of cluster-scoped kinds (CRDs, ClusterRoles, webhooks, IngressClass, ValidatingPolicy...). A chart upgrade that suddenly wants a new cluster-scoped kind, or a PR that points an app at an unknown repo, fails the sync instead of slipping through. The root app has its own `bootstrap` project that can only create Applications and AppProjects in `argocd`.
+
+**Dependency bumps arrive as PRs.** Renovate watches the chart versions in `clusters/`, the ArgoCD and kind node versions in `bootstrap/`, the GitHub Actions (pinned by digest) and the CLI versions in CI. Each bump is a PR that CI renders, validates and deploys to kind, so upgrading is reviewing a green PR and reading the changelog. The kind binary and node image are grouped, as are the Kyverno chart and CLI, because each pair has to move together.
+
 **NodePort instead of LoadBalancer on kind.** kind has no cloud load balancer, so a `LoadBalancer` Service stays `<pending>` and ArgoCD reports Traefik as Progressing forever. NodePorts mapped to the host's 80/443 give the same experience locally.
 
 ## Kyverno policies
@@ -66,9 +72,14 @@ Written with the CEL-based `ValidatingPolicy` API (`policies.kyverno.io/v1`), si
 |---|---|---|
 | `disallow-privileged-containers` | Deny | A privileged container is root on the node. Nothing on this platform needs it. |
 | `disallow-latest-tag` | Deny | Images must name a tag or digest, and not `:latest`, so a rollback really rolls back. |
-| `require-requests-limits` | Audit | Requests and a memory limit on every container. Audit for now because some upstream charts don't set them on every container; results show up in `kubectl get polr -A`. |
+| `require-requests-limits` | Deny | Requests and a memory limit on every container, so the scheduler can pack nodes and one leaking pod can't OOM the node. Ran in Audit until the PolicyReports were clean (ArgoCD needed a kustomize patch, Grafana and Prometheus some sidecar values), then switched to Deny. |
+| `require-run-as-non-root` | Audit | Pod Security Standards (Restricted). A container escape from UID 0 is root on the node. |
+| `require-read-only-root-filesystem` | Audit | The running image stays the image that was scanned; writable paths become explicit `emptyDir` volumes. |
+| `restrict-capabilities` | Audit | Restricted: drop `ALL`, add back at most `NET_BIND_SERVICE`. The default set includes `NET_RAW`, which allows spoofing inside the cluster network. |
 
 The policies match Deployments, StatefulSets, DaemonSets, Jobs and CronJobs as well as Pods, so a bad workload is rejected when ArgoCD applies it (the error shows on the sync) rather than its ReplicaSet failing quietly later.
+
+The three Restricted policies run in Audit on purpose: several upstream images still run as root with a writable filesystem, and enforcing them today would break those charts. The PolicyReports (`kubectl get polr -A`) are the to-do list, the same way they were for `require-requests-limits`. Measure, fix through values, then enforce.
 
 Fixtures in `base/security/kyverno-policies/tests/` prove each policy passes good workloads and fails bad ones:
 
@@ -120,7 +131,7 @@ scripts/validate.sh
 
 ## Next steps
 
-- Turn `require-requests-limits` to Deny once the remaining upstream containers have resources set through values.
+- Move the Restricted policies to Deny once the charts set a securityContext through values.
 - Loki for logs (the old `loki-stack` chart is deprecated; the replacement is the `loki` chart in single-binary mode).
 - External Secrets or SOPS for anything beyond the Grafana password.
 - An ApplicationSet to stamp out `clusters/<env>` for more than one environment.

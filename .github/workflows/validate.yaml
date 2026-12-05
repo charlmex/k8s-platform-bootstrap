@@ -14,9 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # renovate: datasource=github-releases depName=helm/helm
   HELM_VERSION: v3.22.1
+  # renovate: datasource=github-releases depName=yannh/kubeconform
   KUBECONFORM_VERSION: v0.8.0
+  # renovate: datasource=github-releases depName=stackrox/kube-linter
   KUBE_LINTER_VERSION: v0.8.3
+  # renovate: datasource=github-releases depName=kyverno/kyverno
   KYVERNO_VERSION: v1.19.2
 
 jobs:
@@ -81,6 +85,14 @@ jobs:
             echo "Kyverno did not block a privileged pod"; exit 1
           fi
           grep -q 'disallow-privileged-containers' err.txt
+          if kubectl create deployment no-limits-test --image=nginx:1.27.3 -n default 2>err.txt; then
+            echo "Kyverno did not block a Deployment without requests/limits"; exit 1
+          fi
+          grep -q 'require-requests-limits' err.txt
+          # The AppProjects are in place and the default project is locked.
+          test "$(kubectl -n argocd get appproject default -o jsonpath='{.spec.sourceRepos}')" = "" ||
+            test "$(kubectl -n argocd get appproject default -o jsonpath='{.spec.sourceRepos}')" = "[]"
+          kubectl -n argocd get appproject platform bootstrap
 
       - name: Dump state on failure
         if: failure()

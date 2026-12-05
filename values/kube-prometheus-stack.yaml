@@ -47,6 +47,15 @@ grafana:
       memory: 128Mi
     limits:
       memory: 256Mi
+  # The dashboard and datasource sidecars are separate containers and need
+  # their own resources, or require-requests-limits rejects the Deployment.
+  sidecar:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
 
 prometheusOperator:
   resources:
@@ -55,6 +64,23 @@ prometheusOperator:
       memory: 64Mi
     limits:
       memory: 256Mi
+  # Injected by the operator into the Prometheus StatefulSet.
+  prometheusConfigReloader:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 64Mi
+  # Hook Jobs that create and patch the operator's webhook certificate.
+  admissionWebhooks:
+    patch:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 64Mi
 
 kube-state-metrics:
   resources:

@@ -156,7 +156,7 @@ kubectl -n argocd port-forward svc/argocd-server 8080:443
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
 ```
 
-Open https://localhost:8080 and accept the self-signed certificate. `platform-dev` shows the app-of-apps tree. Open `kube-prometheus-stack` → *App Details* to see the two sources: the upstream chart at its pinned version, and this repo as `$values`.
+Open https://localhost:8080 and accept the self-signed certificate. `platform-dev` shows the app-of-apps tree. Open `kube-prometheus-stack` → *App Details* to see the two sources: the upstream chart at its pinned version, and this repo as `$values`. *Settings → Projects* shows the `platform` and `bootstrap` projects from `bootstrap/projects.yaml`, with the allowed repos, namespaces and cluster-scoped kinds.
 
 **Traefik dashboard:** `kubectl -n traefik port-forward deploy/traefik 8080:8080` (stop the ArgoCD port-forward first, or use another local port such as `8081:8080`), then http://localhost:8080/dashboard/.
 
@@ -165,7 +165,7 @@ Open https://localhost:8080 and accept the self-signed certificate. `platform-de
 Use the `default` namespace; system namespaces and `kyverno` are excluded from the policies.
 
 ```bash
-kubectl get validatingpolicies     # all three should be READY true
+kubectl get validatingpolicies     # all six should be READY true
 ```
 
 Break the rules on purpose:
@@ -189,15 +189,21 @@ spec:
     securityContext: {privileged: true}
 EOF
 
-# pinned tag, no requests/limits -> allowed, because require-requests-limits is Audit
+# pinned tag, no requests/limits -> denied by require-requests-limits
 kubectl create deployment t4 --image=nginx:1.27
+
+# pinned, with resources, but running as root with default capabilities
+# -> allowed, because the Restricted policies are Audit
+kubectl create deployment t5 --image=nginx:1.27 --dry-run=client -o yaml |
+  kubectl set resources -f - --local --requests=cpu=10m,memory=32Mi --limits=memory=64Mi -o yaml |
+  kubectl apply -f -
 ```
 
-**Expected:** t1, t2 and t3 fail with `admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy ... failed: <message>`. t4 is created.
+**Expected:** t1 to t4 fail with `admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy ... failed: <message>`. t5 is created.
 
 The `-fail` in the webhook name means it is fail-closed: if Kyverno is down, matching requests are rejected rather than let through unchecked. That is the safer choice, and it is why a production cluster runs the admission controller with 3 replicas (see `values/kyverno.yaml`).
 
-The Audit policy records t4 in a PolicyReport instead of blocking it. Reports are asynchronous, so give it a minute:
+The Audit policies record t5 in a PolicyReport instead of blocking it. Reports are asynchronous, so give it a minute:
 
 ```bash
 kubectl get polr -n default
@@ -205,9 +211,9 @@ kubectl get polr -A
 kubectl get polr -n default -o yaml | grep -B2 -A6 'result: fail'
 ```
 
-**Expected:** a report each for the t4 Deployment, ReplicaSet and Pod with `FAIL 1`.
+**Expected:** a report each for the t5 Deployment, ReplicaSet and Pod with `FAIL 3`: not running as non-root, writable root filesystem, capabilities not dropped.
 
-The cluster-wide view is the real to-do list for switching `require-requests-limits` to Deny. At the time of writing, everything in `argocd` fails it (the upstream ArgoCD manifest sets no resources and the namespace is not excluded), as do Grafana and Prometheus (some sub-containers don't get resources from `values/kube-prometheus-stack.yaml`). Traefik, Trivy and the rest pass. Flipping the policy to Deny before closing those gaps would block ArgoCD's own pods on their next rollout, which is exactly what running it in Audit first protects against.
+The cluster-wide view is the to-do list for moving the Restricted policies to Deny: it shows which upstream charts still run as root or with a writable filesystem. `require-requests-limits` went through the same cycle. In Audit it showed that everything in `argocd` failed (the upstream ArgoCD manifest sets no resources), and so did Grafana's sidecars, Prometheus's config reloader and the operator's webhook Jobs. `bootstrap/argocd/resources.yaml` and `values/kube-prometheus-stack.yaml` closed those gaps, and only then was it switched to Deny. Flipping it first would have blocked ArgoCD's own pods on their next rollout.
 
 The same policies can be tested without a cluster:
 
@@ -215,7 +221,7 @@ The same policies can be tested without a cluster:
 kyverno test base/security/kyverno-policies/tests
 ```
 
-Clean up: `kubectl delete deployment t4`.
+Clean up: `kubectl delete deployment t5`.
 
 ## 5. Read the Trivy reports
 
@@ -235,7 +241,7 @@ kubectl -n <namespace> get vulnerabilityreport <name> \
 
 If a fixed version exists, the fix is a chart bump in `clusters/dev/<app>.yaml`, reviewed and tested in a PR like any other change.
 
-The config audit reports make a good contrast: a bare `kubectl create deployment` (t4) collects several HIGH findings, while Traefik, hardened through `values/traefik.yaml`, has none.
+The config audit reports make a good contrast: a bare `kubectl create deployment` (t5) collects several HIGH findings, while Traefik, hardened through `values/traefik.yaml`, has none.
 
 Note that chart and app versions differ: the `trivy-operator` chart is pinned at 0.38.1 in git, but the image it runs has its own version number. Version bumps in this repo are always chart versions.
 
@@ -256,5 +262,7 @@ Then start again whatever you stopped in step 0.
 | Pods `Pending`, `OOMKilled`, or the machine grinds to a halt | Not enough available memory | See [Memory](#memory) |
 | `grafana.localhost` doesn't load | Traefik not Healthy yet, or `ingress-routes` not synced | `kubectl -n argocd get applications`; wait for all Synced + Healthy |
 | An app stuck `OutOfSync` / `Degraded` | Sync error | `kubectl -n argocd get application <app> -o jsonpath='{.status.conditions}{"\n"}{.status.operationState.message}'` or open it in the ArgoCD UI |
+| Sync fails with `... is not permitted in project platform` | A chart (often after an upgrade) wants a repo, namespace or cluster-scoped kind the AppProject doesn't allow | Check it's expected, then add it to `bootstrap/projects.yaml` in the same PR |
+| Sync fails with `denied the request: Policy require-requests-limits failed` | A container (often a new sidecar after a chart upgrade) has no requests or memory limit | Set its resources in `values/<app>.yaml` |
 | `kubectl get polr` is empty right after creating a workload | Reports are aggregated asynchronously | Wait a minute and try again |
 | Port-forward fails with "address already in use" on 8080 | Another port-forward, or a local service such as Jenkins | Stop it, or use another local port (`8081:443`) |

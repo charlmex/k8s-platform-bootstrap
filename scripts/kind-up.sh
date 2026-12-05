@@ -33,6 +33,11 @@ if ! kubectl -n monitoring get secret grafana-admin >/dev/null 2>&1; then
     --from-literal=admin-password="$(openssl rand -base64 24)"
 fi
 
+echo "==> Applying the ArgoCD projects"
+# Every Application names one of these projects, so they must exist first.
+# The root app keeps them in sync from git afterwards.
+kubectl apply -f bootstrap/projects.yaml
+
 if [[ -z "$REVISION" ]]; then
   echo "==> Applying the root app (tracks master)"
   kubectl apply -f bootstrap/root-app.yaml

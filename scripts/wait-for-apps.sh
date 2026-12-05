@@ -4,17 +4,20 @@
 set -euo pipefail
 
 TIMEOUT=${TIMEOUT:-900}
-EXPECTED=${EXPECTED:-$(ls "$(dirname "$0")"/../clusters/dev/*.yaml | wc -l)}
+# One Application per file in clusters/dev, plus the root app when kind-up.sh
+# applied it (it doesn't when testing a REVISION).
+CHILDREN=$(grep -l '^kind: Application$' "$(dirname "$0")"/../clusters/dev/*.yaml | wc -l)
 deadline=$(( $(date +%s) + TIMEOUT ))
 
 while true; do
   status=$(kubectl -n argocd get applications \
     -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.sync.status}{" "}{.status.health.status}{"\n"}{end}')
+  expected=${EXPECTED:-$(( CHILDREN + $(grep -c '^platform-dev ' <<<"$status" || true) ))}
   total=$(grep -c . <<<"$status" || true)
   green=$(grep -c ' Synced Healthy$' <<<"$status" || true)
-  echo "$(date +%T) $green/$EXPECTED apps Synced+Healthy"
+  echo "$(date +%T) $green/$expected apps Synced+Healthy"
 
-  if (( total >= EXPECTED && green == total )); then
+  if (( total >= expected && green == total )); then
     echo "$status" | column -t
     exit 0
   fi
