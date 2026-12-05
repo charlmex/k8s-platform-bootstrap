@@ -1,5 +1,5 @@
 # staging: only the UIs with their own login, on their own hostnames over HTTPS.
-# Change the domain to yours.
+# Change the domain to yours. Keycloak is exposed too: browsers log in there.
 #
 # Prometheus and Alertmanager have no authentication of their own, so outside
 # a laptop they are not exposed at all; use Grafana, or a port-forward:
@@ -79,3 +79,59 @@ patches:
       kind: IngressRoute
       metadata:
         name: s3
+  - target:
+      kind: IngressRoute
+      name: keycloak
+    patch: |-
+      - op: replace
+        path: /spec/entryPoints
+        value: [websecure]
+      - op: replace
+        path: /spec/routes/0/match
+        value: Host(`keycloak.staging.example.com`)
+      - op: add
+        path: /spec/tls
+        value: {}
+  # Nothing here sits behind oauth2-proxy (it is disabled in envs/staging.yaml).
+  - target:
+      kind: IngressRoute
+      name: oauth2-callbacks
+    patch: |-
+      $patch: delete
+      apiVersion: traefik.io/v1alpha1
+      kind: IngressRoute
+      metadata:
+        name: oauth2-callbacks
+  - target:
+      kind: Middleware
+      name: sso
+      namespace: monitoring
+    patch: |-
+      $patch: delete
+      apiVersion: traefik.io/v1alpha1
+      kind: Middleware
+      metadata:
+        name: sso
+        namespace: monitoring
+  - target:
+      kind: Middleware
+      name: sso
+      namespace: backup
+    patch: |-
+      $patch: delete
+      apiVersion: traefik.io/v1alpha1
+      kind: Middleware
+      metadata:
+        name: sso
+        namespace: backup
+  - target:
+      kind: Middleware
+      name: sso
+      namespace: traefik
+    patch: |-
+      $patch: delete
+      apiVersion: traefik.io/v1alpha1
+      kind: Middleware
+      metadata:
+        name: sso
+        namespace: traefik

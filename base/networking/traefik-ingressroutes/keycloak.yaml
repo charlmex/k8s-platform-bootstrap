@@ -1,0 +1,21 @@
+# http://keycloak.localhost: Keycloak's login pages, the platform realm's OIDC
+# endpoints (issuer http://keycloak.localhost/realms/platform) and the admin
+# console (/admin, with Keycloak's own login).
+#
+# Pods use the same URL: kind-up.sh rewrites keycloak.localhost to Traefik's
+# Service in CoreDNS, so the issuer is identical inside and outside the
+# cluster, which OIDC requires.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: keycloak
+  namespace: identity
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`keycloak.localhost`)
+      kind: Rule
+      services:
+        - name: keycloak-http
+          port: 80

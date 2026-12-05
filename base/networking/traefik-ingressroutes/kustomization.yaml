@@ -2,6 +2,9 @@
 # ../ingressroute-overlays/, which switch to their own domain over HTTPS and
 # expose only the UIs that have their own login (Grafana, ArgoCD).
 #
+# UIs without a login of their own are behind Keycloak through oauth2-proxy
+# (sso.yaml).
+#
 # This component runs in the "ingress" AppProject, which may create only
 # IngressRoutes and Middlewares, in the namespaces of the services they route
 # to (bootstrap/projects.yaml).
@@ -13,3 +16,5 @@ resources:
   - alertmanager.yaml
   - argocd.yaml
   - seaweedfs.yaml
+  - keycloak.yaml
+  - sso.yaml

@@ -3,6 +3,17 @@ kind: ConfigMap
 metadata:
   name: argocd-cm
 data:
+  # Single sign-on with Keycloak (base/identity). The local admin account
+  # stays as the break-glass login. ArgoCD runs once, as the hub for every
+  # environment, so these are its own URLs: on kind, *.localhost; on a real
+  # hub, its domain. Roles come from Keycloak groups (argocd-rbac-cm.yaml).
+  url: http://argocd.localhost
+  oidc.config: |
+    name: Keycloak
+    issuer: http://keycloak.localhost/realms/platform
+    clientID: argocd
+    clientSecret: $argocd-oidc:clientSecret
+    requestedScopes: ["openid", "profile", "email"]
   # ArgoCD stopped assessing the health of Application resources in v1.8, which
   # means sync waves on child apps (app-of-apps) only order the apply and do not
   # wait for the earlier wave to become healthy. This restores the wait, so the

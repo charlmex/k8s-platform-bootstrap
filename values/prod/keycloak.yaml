@@ -1,0 +1,40 @@
+# prod: production mode on PostgreSQL, behind Traefik with HTTPS.
+#
+# The database is not part of the platform here: point it at a managed
+# PostgreSQL (or a CloudNativePG cluster) and put its password in the secret
+# store as keycloak-db (password). The realm is imported on first start only;
+# after that, changes to platform-realm.json need keycloak-config-cli or the
+# admin console, because Keycloak never overwrites an existing realm.
+replicas: 2
+
+args:
+  - start
+  - --import-realm
+
+# Clustered cache over JDBC_PING (the chart's default).
+cache:
+  stack: default
+
+database:
+  vendor: postgres
+  hostname: keycloak-db.example.internal
+  port: 5432
+  database: keycloak
+  username: keycloak
+  existingSecret: keycloak-db
+  existingSecretKey: password
+
+extraEnv: |
+  - name: KC_HOSTNAME
+    value: https://keycloak.example.com
+  - name: PLATFORM_SCHEME
+    value: https
+  - name: PLATFORM_DOMAIN
+    value: example.com
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    memory: 2Gi

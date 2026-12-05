@@ -13,8 +13,8 @@ ports:
   websecure:
     nodePort: 30443
 
-# Dashboard at http://traefik.localhost/dashboard/ on dev. It is read-only,
-# but it has no login and shows every route and backend, so staging and prod
+# Dashboard at http://traefik.localhost/dashboard/ on dev, behind Keycloak. It
+# is read-only but shows every route and backend, so staging and prod
 # put it back on the internal "traefik" entrypoint (port 8080), which the
 # Service doesn't expose; reach it there with
 #   kubectl -n traefik port-forward deploy/traefik 8080:8080
@@ -25,6 +25,9 @@ ingressRoute:
     enabled: true
     entryPoints: ["web"]
     matchRule: Host(`traefik.localhost`)
+    # Behind Keycloak (base/networking/traefik-ingressroutes/sso.yaml).
+    middlewares:
+      - name: sso
 
 resources:
   requests:

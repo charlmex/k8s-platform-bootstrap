@@ -1,5 +1,6 @@
 # Pinned ArgoCD install plus the settings this repo relies on:
-#   argocd-cm.yaml   Application health check + Kyverno report exclusions
+#   argocd-cm.yaml   Application health check, Kyverno report exclusions, Keycloak SSO
+#   argocd-rbac-cm.yaml  roles by Keycloak group
 #   resources.yaml   requests/limits for every ArgoCD container
 #   argocd-cmd-params-cm.yaml  plain HTTP behind Traefik (http://argocd.localhost)
 # Apply with: kubectl apply --server-side --force-conflicts -k bootstrap/argocd
@@ -13,3 +14,4 @@ patches:
   - path: argocd-cm.yaml
   - path: resources.yaml
   - path: argocd-cmd-params-cm.yaml
+  - path: argocd-rbac-cm.yaml

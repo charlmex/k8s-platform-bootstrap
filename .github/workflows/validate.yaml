@@ -74,11 +74,12 @@ jobs:
           set -x
           # Ingress path works end to end (Traefik NodePort -> host port 80).
           curl -fsS --retry 10 --retry-delay 6 --retry-all-errors http://grafana.localhost/api/health
-          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors http://prometheus.localhost/-/ready
-          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors http://alertmanager.localhost/-/ready
           curl -fsS --retry 10 --retry-delay 6 --retry-all-errors http://argocd.localhost/healthz
-          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors -o /dev/null http://traefik.localhost/dashboard/
-          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors -o /dev/null http://seaweedfs.localhost/
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors \
+            http://keycloak.localhost/realms/platform/.well-known/openid-configuration |
+            jq -e '.issuer == "http://keycloak.localhost/realms/platform"'
+          # (Prometheus, Alertmanager, Traefik and SeaweedFS are behind
+          # Keycloak now: the "Single sign-on" step logs in to them.)
           # The S3 API answers, and refuses unsigned requests.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://s3.localhost/)" = 403
           # Kyverno actually blocks what it says it blocks.
@@ -110,6 +111,58 @@ jobs:
           kubectl -n argocd get appproject platform bootstrap
           # The ApplicationSet generated the dev app of apps from the cluster label.
           kubectl -n argocd get application platform-dev dev-traefik dev-kyverno-policies
+
+      - name: Single sign-on
+        # Real browser logins (scripts/sso-login.py): follow the redirect to
+        # Keycloak, submit its login form, follow the redirects back, then
+        # check what each user got.
+        run: |
+          set -x
+          secret() { kubectl -n platform-secrets get secret sso-users -o jsonpath="{.data.$1}" | base64 -d; }
+          set +x   # keep the passwords out of the log
+          admin_pw=$(secret platform-admin)
+          dev_pw=$(secret developer)
+          set -x
+          # $1 the JSON lines from sso-login.py, $2 the URL, $3 a jq test on
+          # that URL's result. Prints the result if the test fails.
+          check() {
+            jq -e --arg u "$2" "select(.url == \$u) | $3" <<<"$1" >/dev/null ||
+              { echo "Failed: $2 -> $3"; jq -c --arg u "$2" 'select(.url == $u) | .body |= .[:2000]' <<<"$1"; return 1; }
+          }
+
+          # Unauthenticated requests to a protected UI are sent to Keycloak.
+          for host in prometheus alertmanager traefik seaweedfs; do
+            out=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "http://$host.localhost/")
+            [[ $out == "302 http://keycloak.localhost/realms/platform/protocol/openid-connect/auth?"* ]]
+          done
+
+          # oauth2-proxy: log in once; Keycloak's session lets the others in.
+          out=$(SSO_PASSWORD=$admin_pw scripts/sso-login.py http://prometheus.localhost/-/ready platform-admin \
+            http://alertmanager.localhost/-/ready http://traefik.localhost/dashboard/ http://seaweedfs.localhost/)
+          check "$out" http://prometheus.localhost/-/ready '.status == 200 and (.body | test("Prometheus Server is Ready"))'
+          check "$out" http://alertmanager.localhost/-/ready '.status == 200 and (.body | test("OK"))'
+          check "$out" http://traefik.localhost/dashboard/ '.status == 200 and (.final_url | startswith("http://traefik.localhost/"))'
+          check "$out" http://seaweedfs.localhost/ '.status == 200 and (.final_url | startswith("http://seaweedfs.localhost/"))'
+
+          # Grafana: platform-admins are Admin, everyone else Viewer.
+          out=$(SSO_PASSWORD=$admin_pw scripts/sso-login.py http://grafana.localhost/login/generic_oauth platform-admin \
+            http://grafana.localhost/api/user/orgs)
+          check "$out" http://grafana.localhost/api/user/orgs '.body | fromjson | .[0].role == "Admin"'
+          out=$(SSO_PASSWORD=$dev_pw scripts/sso-login.py http://grafana.localhost/login/generic_oauth developer \
+            http://grafana.localhost/api/user/orgs)
+          check "$out" http://grafana.localhost/api/user/orgs '.body | fromjson | .[0].role == "Viewer"'
+
+          # ArgoCD: the groups arrive; platform-admins may change things, others only look.
+          login='http://argocd.localhost/auth/login?return_url=http%3A%2F%2Fargocd.localhost%2Fapplications'
+          can_create=http://argocd.localhost/api/v1/account/can-i/clusters/create/x
+          out=$(SSO_PASSWORD=$admin_pw scripts/sso-login.py "$login" platform-admin \
+            http://argocd.localhost/api/v1/session/userinfo "$can_create")
+          check "$out" http://argocd.localhost/api/v1/session/userinfo '.body | fromjson | .loggedIn and (.groups | index("platform-admins"))'
+          check "$out" "$can_create" '.body | fromjson | .value == "yes"'
+          out=$(SSO_PASSWORD=$dev_pw scripts/sso-login.py "$login" developer \
+            "$can_create" http://argocd.localhost/api/v1/applications)
+          check "$out" "$can_create" '.body | fromjson | .value == "no"'
+          check "$out" http://argocd.localhost/api/v1/applications '.body | fromjson | .items | length > 10'
 
       - name: Install the platform CLIs
         run: |

@@ -26,3 +26,4 @@ ingressRoute:
   dashboard:
     entryPoints: ["traefik"]
     matchRule: PathPrefix(`/dashboard`) || PathPrefix(`/api`)
+    middlewares: []

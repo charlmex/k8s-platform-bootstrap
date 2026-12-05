@@ -1,4 +1,4 @@
-# http://alertmanager.localhost. No authentication of its own, so dev only:
+# http://alertmanager.localhost. No authentication of its own: behind Keycloak (the sso middleware, sso.yaml), and dev only:
 # the staging and prod overlays delete this route.
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
@@ -11,6 +11,8 @@ spec:
   routes:
     - match: Host(`alertmanager.localhost`)
       kind: Rule
+      middlewares:
+        - name: sso
       services:
         - name: kube-prometheus-stack-alertmanager
           port: 9093

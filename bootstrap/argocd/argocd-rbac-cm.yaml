@@ -1,0 +1,12 @@
+# Who may do what in ArgoCD, by Keycloak group (the "groups" claim).
+#   platform-admins  everything
+#   anyone else who can log in (developers): read-only
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-rbac-cm
+data:
+  policy.default: role:readonly
+  policy.csv: |
+    g, platform-admins, role:admin
+  scopes: "[groups]"

@@ -1,0 +1,60 @@
+# Keycloak login for UIs that have none of their own, through oauth2-proxy
+# (values/oauth2-proxy.yaml).
+#
+# The "sso" middleware asks oauth2-proxy about every request: a valid session
+# gets 202 and the request goes through; no session gets a redirect to
+# Keycloak. Traefik only follows middleware references within a namespace, so
+# there is one copy per namespace that uses it.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: sso
+  namespace: monitoring
+spec:
+  forwardAuth:
+    address: http://oauth2-proxy.identity.svc.cluster.local/
+    trustForwardHeader: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: sso
+  namespace: backup
+spec:
+  forwardAuth:
+    address: http://oauth2-proxy.identity.svc.cluster.local/
+    trustForwardHeader: true
+---
+# Used by the Traefik dashboard route, which the Traefik chart creates
+# (ingressRoute.dashboard.middlewares in values/traefik.yaml).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: sso
+  namespace: traefik
+spec:
+  forwardAuth:
+    address: http://oauth2-proxy.identity.svc.cluster.local/
+    trustForwardHeader: true
+---
+# Keycloak sends the browser back to /oauth2/callback on the host it came
+# from, so the session cookie is set for that host. Those paths go straight to
+# oauth2-proxy, ahead of the protected routes.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: oauth2-callbacks
+  namespace: identity
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: >-
+        (Host(`prometheus.localhost`) || Host(`alertmanager.localhost`) ||
+        Host(`traefik.localhost`) || Host(`seaweedfs.localhost`)) &&
+        PathPrefix(`/oauth2/`)
+      kind: Rule
+      priority: 1000
+      services:
+        - name: oauth2-proxy
+          port: 80

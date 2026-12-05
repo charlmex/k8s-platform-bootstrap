@@ -23,7 +23,7 @@ What gets deployed to every environment:
 
 Falco, Vault and Longhorn are in the component list in `platform/values.yaml` but disabled, because each needs something a laptop kind cluster does not have (see the comment on each). An environment turns one on with `enabled: true` in its `platform/envs/<env>.yaml`.
 
-Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets) and a Velero backup-delete-restore drill before the check goes green.
+Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets), real Keycloak logins to every UI with the right roles, and a Velero backup-delete-restore drill before the check goes green.
 
 ## Repository layout
 
@@ -31,7 +31,7 @@ Every pull request is checked by CI: all charts are rendered and validated with 
 bootstrap/
   kind-config.yaml        kind cluster, NodePorts 30080/30443 mapped to host 80/443
   argocd/                 pinned ArgoCD install (kustomize) + argocd-cm settings + resources + HTTP behind Traefik
-  projects.yaml           ArgoCD AppProjects: default locked, bootstrap, platform, ingress
+  projects.yaml           ArgoCD AppProjects: default locked, bootstrap, platform, ingress, argocd-secrets
   platform-appset.yaml    one platform-<env> app of apps per registered cluster
   root-app.yaml           the only Application applied by hand: syncs the two files above
 platform/                 the app of apps as a Helm chart
@@ -41,7 +41,8 @@ values/
   <chart>.yaml            Helm values shared by every environment
   <env>/<chart>.yaml      per-environment values (optional)
 base/
-  networking/traefik-ingressroutes/   dev IngressRoutes for every UI (*.localhost)
+  identity/                           Keycloak realm as code + ArgoCD's OIDC secret
+  networking/traefik-ingressroutes/   dev IngressRoutes for every UI (*.localhost) + SSO middleware
   networking/ingressroute-overlays/   staging and prod: own domain, HTTPS, only ArgoCD and Grafana
   observability/                      platform alert rules + ServiceMonitors for ArgoCD and Kyverno
   security/kyverno-policies/          policies + `kyverno test` fixtures in tests/
@@ -56,6 +57,7 @@ scripts/
   kind-up.sh              create cluster, install ArgoCD, register it as dev, apply root
   wait-for-apps.sh        block until every Application is Synced + Healthy
   install-tools.sh        velero + argocd CLIs at the platform's versions
+  sso-login.py            log in through Keycloak like a browser (CI's SSO checks)
   render.sh               render every environment to rendered/<env>/ like ArgoCD would
   validate.sh             helm lint + render + kubeconform + kube-linter + kyverno test
 .github/workflows/validate.yaml
@@ -73,6 +75,8 @@ Platform tools like Kyverno, Traefik and the Prometheus Operator install cluster
 **Profiles for small machines.** Components marked `heavy` in `platform/values.yaml` (Trivy, Loki, Alloy, SeaweedFS and Velero) are skipped on clusters labelled `platform.charlmex.io/profile=lite`. `PROFILE=lite scripts/kind-up.sh` saves about 2.5 GB on a laptop.
 
 **Alerts for what the platform promises, routed nowhere yet.** kube-prometheus-stack brings the standard Kubernetes alerts; `base/observability/alerts.yaml` adds the platform's own: an ArgoCD app Degraded or stuck OutOfSync, Kyverno's fail-closed admission controller down, a fixable critical CVE running for over an hour (Trivy only reports vulnerabilities that have a fix, so each one is actionable), and logs no longer reaching Loki. Alertmanager is on, but every route ends at a `null` receiver until there is a real one to page, so alerts are visible in its UI without anyone being woken up by a laptop cluster.
+
+**One login for everything, defined in git.** Keycloak is the platform's identity provider, and its realm (groups, demo users, one OIDC client per consumer) is a JSON file in this repo that Keycloak imports on start. ArgoCD and Grafana speak OIDC themselves and map Keycloak groups to their roles (`platform-admins` → admin, everyone else read-only). The UIs with no login of their own (Prometheus, Alertmanager, the Traefik dashboard, the SeaweedFS filer) sit behind oauth2-proxy through a Traefik ForwardAuth middleware, so adding a UI to SSO is one line on its route. Client secrets never touch git: they come from the secret store through External Secrets and fill placeholders in the realm file. On dev, Keycloak runs on an ephemeral database, so it always matches git. Staging and prod run it in production mode on PostgreSQL.
 
 **Logs without privileged collectors.** Alloy reads pod logs through the Kubernetes API (`loki.source.kubernetes`) instead of mounting `/var/log` from every node, so it runs as one non-root Deployment with a read-only root filesystem and passes even the Restricted policies. On a large cluster a DaemonSet reading node files scales better; here, not needing hostPath is worth more. Loki runs in Monolithic mode on a 5 Gi volume with 72h retention.
 
@@ -120,25 +124,26 @@ kyverno test base/security/kyverno-policies/tests
 
 ## Run it locally
 
-Needs Docker, [kind](https://kind.sigs.k8s.io/) v0.33 and kubectl v1.36 to v1.38, about 6 GB of *available* memory, and free host ports 80 and 443. For the full step-by-step version, with what each stage does, how to verify it, how to test the policies and a troubleshooting table, see [docs/local-walkthrough.md](docs/local-walkthrough.md).
+Needs Docker, [kind](https://kind.sigs.k8s.io/) v0.33 and kubectl v1.36 to v1.38, about 7 GB of *available* memory (5 GB with `PROFILE=lite`), and free host ports 80 and 443. For the full step-by-step version, with what each stage does, how to verify it, how to test the policies and a troubleshooting table, see [docs/local-walkthrough.md](docs/local-walkthrough.md).
 
 ```bash
 scripts/kind-up.sh             # or PROFILE=lite scripts/kind-up.sh on a small machine
 scripts/wait-for-apps.sh
 ```
 
-Then open:
+Then open any of these and log in with Keycloak as `platform-admin` (password: `kubectl -n platform-secrets get secret sso-users -o jsonpath='{.data.platform-admin}' | base64 -d`):
 
-| What | URL | Login |
-|---|---|---|
-| ArgoCD | http://argocd.localhost | `admin`, password: `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' \| base64 -d` |
-| Grafana | http://grafana.localhost | `admin`, password: `kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' \| base64 -d` |
-| Prometheus | http://prometheus.localhost | |
-| Alertmanager | http://alertmanager.localhost | |
-| Traefik dashboard | http://traefik.localhost/dashboard/ | |
-| SeaweedFS (backup files) | http://seaweedfs.localhost | |
+| What | URL |
+|---|---|
+| ArgoCD | http://argocd.localhost |
+| Grafana | http://grafana.localhost |
+| Prometheus | http://prometheus.localhost |
+| Alertmanager | http://alertmanager.localhost |
+| Traefik dashboard | http://traefik.localhost/dashboard/ |
+| SeaweedFS (backup files) | http://seaweedfs.localhost |
+| Keycloak admin console | http://keycloak.localhost/admin |
 
-`*.localhost` resolves to 127.0.0.1 in browsers and curl, so no `/etc/hosts` edits are needed for these. For the velero and argocd CLIs run `scripts/install-tools.sh`. [docs/accessing-the-platform.md](docs/accessing-the-platform.md) covers every UI and CLI, what is exposed on staging and prod, and the S3 API.
+`*.localhost` resolves to 127.0.0.1 in browsers and curl, so no `/etc/hosts` edits are needed for these. For the velero and argocd CLIs run `scripts/install-tools.sh`. [docs/accessing-the-platform.md](docs/accessing-the-platform.md) covers every UI and CLI, the users and groups, break-glass logins, what is exposed on staging and prod, and the S3 API.
 
 To test a branch instead of `master`:
 
@@ -179,3 +184,4 @@ scripts/validate.sh
 - Loki on object storage for staging and prod, and a real Alertmanager receiver.
 - Route Alertmanager to a real receiver, with its webhook URL as an ExternalSecret.
 - cert-manager for real certificates on the staging and prod ingress.
+- keycloak-config-cli to keep the staging and prod realms in step with `platform-realm.json` after the first import.

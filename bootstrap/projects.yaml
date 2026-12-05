@@ -13,6 +13,8 @@
 #   ingress    the platform UIs' IngressRoutes: this repo -> IngressRoutes and
 #              Middlewares only, in the namespaces of the services they route
 #              to (argocd included, which platform may not touch)
+#   argocd-secrets  ArgoCD's own secrets (its OIDC client secret): this repo ->
+#              ExternalSecrets in argocd, nothing else
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -69,6 +71,8 @@ spec:
     - https://charts.external-secrets.io
     - https://seaweedfs.github.io/seaweedfs/helm
     - https://vmware-tanzu.github.io/helm-charts
+    - https://codecentric.github.io/helm-charts
+    - https://oauth2-proxy.github.io/manifests
     # disabled by default
     - https://falcosecurity.github.io/charts
     - https://helm.releases.hashicorp.com
@@ -84,6 +88,7 @@ spec:
     - {server: '*', namespace: external-secrets}
     - {server: '*', namespace: platform-secrets}
     - {server: '*', namespace: backup}
+    - {server: '*', namespace: identity}
     # kube-prometheus-stack creates Services in kube-system to scrape CoreDNS
     # and the kubelet.
     - {server: '*', namespace: kube-system}
@@ -132,7 +137,26 @@ spec:
     - {server: '*', namespace: argocd}
     - {server: '*', namespace: monitoring}
     - {server: '*', namespace: backup}
+    - {server: '*', namespace: identity}
+    # the sso middleware for the Traefik dashboard's route (from the chart)
+    - {server: '*', namespace: traefik}
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
     - {group: traefik.io, kind: IngressRoute}
     - {group: traefik.io, kind: Middleware}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: argocd-secrets
+  namespace: argocd
+spec:
+  description: ArgoCD's own secrets from the secret store. ExternalSecrets in argocd only.
+  sourceRepos:
+    - https://github.com/charlmex/k8s-platform-bootstrap.git
+  # Only the cluster ArgoCD runs on: its secrets belong next to it.
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: argocd}
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: external-secrets.io, kind: ExternalSecret}

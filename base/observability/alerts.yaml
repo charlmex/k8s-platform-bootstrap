@@ -1,6 +1,7 @@
 # Platform alerts, on top of the Kubernetes alerts kube-prometheus-stack ships.
 # Each one is something this platform promises: apps converge to git, policy
-# enforcement is up, nothing critical and fixable runs unpatched, logs arrive.
+# enforcement is up, nothing critical and fixable runs unpatched, logs arrive,
+# backups run, single sign-on is up.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -110,3 +111,29 @@ spec:
             description: >-
               Check the schedule (kubectl -n backup get schedules) and the
               backup storage location (kubectl -n backup get bsl).
+
+    - name: sso
+      rules:
+        - alert: KeycloakDown
+          # Nobody can log in to ArgoCD, Grafana or the oauth2-proxy UIs
+          # (break-glass local admins still work).
+          expr: kube_statefulset_status_replicas_ready{namespace="identity", statefulset="keycloak"} < 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: Keycloak has no ready replica; single sign-on is down
+            description: >-
+              kubectl -n identity get pods; kubectl -n identity logs
+              statefulset/keycloak. ArgoCD and Grafana still accept their local
+              admin logins meanwhile.
+        - alert: OAuth2ProxyDown
+          expr: kube_deployment_status_replicas_available{namespace="identity", deployment="oauth2-proxy"} < 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: oauth2-proxy is down; Prometheus, Alertmanager, Traefik and SeaweedFS UIs return errors
+            description: >-
+              kubectl -n identity logs deploy/oauth2-proxy. It exits when it
+              can't reach Keycloak's issuer at start.

@@ -21,6 +21,19 @@ if [[ -z "${SKIP_CLUSTER:-}" ]]; then
   kubectl config use-context "kind-$CLUSTER"
 fi
 
+echo "==> Pointing keycloak.localhost at Traefik inside the cluster"
+# Browsers resolve keycloak.localhost to 127.0.0.1, which on kind is Traefik.
+# Pods (ArgoCD, Grafana, oauth2-proxy) must reach Keycloak at the same URL,
+# because an OIDC issuer has to be identical for both, so CoreDNS answers it
+# with Traefik's Service. On a real cluster keycloak.<domain> is in public DNS.
+corefile=$(kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}')
+if ! grep -q 'keycloak.localhost' <<<"$corefile"; then
+  corefile=$(awk '{print} /^ *ready$/ {print "    rewrite name exact keycloak.localhost traefik.traefik.svc.cluster.local"}' <<<"$corefile")
+  kubectl -n kube-system create configmap coredns --from-literal=Corefile="$corefile" \
+    --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+  # CoreDNS's reload plugin picks the change up within a minute; don't wait.
+fi
+
 echo "==> Installing ArgoCD"
 kubectl apply --server-side --force-conflicts -k bootstrap/argocd
 kubectl -n argocd rollout status deploy/argocd-repo-server --timeout=5m
@@ -36,6 +49,25 @@ if ! kubectl -n platform-secrets get secret grafana-admin >/dev/null 2>&1; then
   kubectl -n platform-secrets create secret generic grafana-admin \
     --from-literal=admin-user=admin \
     --from-literal=admin-password="$(openssl rand -base64 24)"
+fi
+# Single sign-on: Keycloak's bootstrap admin, the OIDC client secrets and the
+# demo users' passwords (base/secrets/externalsecrets/identity.yaml).
+if ! kubectl -n platform-secrets get secret keycloak-admin >/dev/null 2>&1; then
+  kubectl -n platform-secrets create secret generic keycloak-admin \
+    --from-literal=username=admin \
+    --from-literal=password="$(openssl rand -base64 24)"
+fi
+if ! kubectl -n platform-secrets get secret sso-clients >/dev/null 2>&1; then
+  kubectl -n platform-secrets create secret generic sso-clients \
+    --from-literal=argocd="$(openssl rand -hex 24)" \
+    --from-literal=grafana="$(openssl rand -hex 24)" \
+    --from-literal=oauth2-proxy="$(openssl rand -hex 24)" \
+    --from-literal=oauth2-proxy-cookie="$(openssl rand -hex 16)"
+fi
+if ! kubectl -n platform-secrets get secret sso-users >/dev/null 2>&1; then
+  kubectl -n platform-secrets create secret generic sso-users \
+    --from-literal=platform-admin="$(openssl rand -base64 18)" \
+    --from-literal=developer="$(openssl rand -base64 18)"
 fi
 if ! kubectl -n platform-secrets get secret backup-s3 >/dev/null 2>&1; then
   kubectl -n platform-secrets create secret generic backup-s3 \
@@ -90,13 +122,17 @@ ArgoCD is syncing. Watch it with:
   kubectl -n argocd get applications -w
   scripts/wait-for-apps.sh
 
-Once it's synced (every URL and login: docs/accessing-the-platform.md):
-  ArgoCD        http://argocd.localhost        admin / kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
-  Grafana       http://grafana.localhost       admin / kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
+Once it's synced, log in with Keycloak (every URL and login: docs/accessing-the-platform.md):
+  platform-admin  kubectl -n platform-secrets get secret sso-users -o jsonpath='{.data.platform-admin}' | base64 -d
+  developer       kubectl -n platform-secrets get secret sso-users -o jsonpath='{.data.developer}' | base64 -d
+
+  ArgoCD        http://argocd.localhost        "Log in via Keycloak"
+  Grafana       http://grafana.localhost       "Sign in with Keycloak"
   Prometheus    http://prometheus.localhost
   Alertmanager  http://alertmanager.localhost
   Traefik       http://traefik.localhost/dashboard/
   SeaweedFS     http://seaweedfs.localhost     (S3 API: http://s3.localhost)
+  Keycloak      http://keycloak.localhost/admin   (realm "platform")
 
 CLIs (velero, argocd): scripts/install-tools.sh
 MSG

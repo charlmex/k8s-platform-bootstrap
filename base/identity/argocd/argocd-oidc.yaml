@@ -1,0 +1,27 @@
+# ArgoCD's OIDC client secret. argocd-cm refers to it as
+# $argocd-oidc:clientSecret (bootstrap/argocd/argocd-cm.yaml); ArgoCD only
+# reads Secrets labelled part-of=argocd that way.
+#
+# This lives in argocd, which the platform project may not touch, so it is
+# synced by its own component in the argocd-secrets project, which may create
+# nothing but ExternalSecrets there (bootstrap/projects.yaml).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: argocd-oidc
+  namespace: argocd
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: platform
+  target:
+    name: argocd-oidc
+    creationPolicy: Owner
+    template:
+      metadata:
+        labels:
+          app.kubernetes.io/part-of: argocd
+  data:
+    - secretKey: clientSecret
+      remoteRef: {key: sso-clients, property: argocd}

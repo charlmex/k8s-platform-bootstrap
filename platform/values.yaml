@@ -151,6 +151,47 @@ components:
       name: velero
       version: 12.2.5
 
+  sso-realm:
+    # The Keycloak realm as code: users, groups and the OIDC clients for
+    # ArgoCD, Grafana and oauth2-proxy (base/identity/realm).
+    enabled: true
+    wave: -1
+    namespace: identity
+    path: base/identity/realm
+    syncOptions: [CreateNamespace=true]
+
+  keycloak:
+    # Single sign-on. Imports the realm above on start. Dev: start-dev on an
+    # ephemeral database; staging/prod: production mode on PostgreSQL.
+    enabled: true
+    wave: 0
+    namespace: identity
+    chart:
+      repoURL: https://codecentric.github.io/helm-charts
+      name: keycloakx
+      version: 7.4.0
+
+  argocd-sso:
+    # ArgoCD's OIDC client secret, as an ExternalSecret in argocd. Its own
+    # AppProject, which may create only ExternalSecrets there.
+    enabled: true
+    project: argocd-secrets
+    wave: 0
+    namespace: argocd
+    path: base/identity/argocd
+    syncOptions: [SkipDryRunOnMissingResource=true]
+
+  oauth2-proxy:
+    # Keycloak login for the UIs with none of their own, through Traefik's
+    # ForwardAuth (the "sso" middleware). Needs Keycloak up to start.
+    enabled: true
+    wave: 1
+    namespace: identity
+    chart:
+      repoURL: https://oauth2-proxy.github.io/manifests
+      name: oauth2-proxy
+      version: 10.7.4
+
   kyverno-policies:
     # Cluster-scoped, but a namespace is still needed for the AppProject's
     # destination check.

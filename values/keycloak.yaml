@@ -1,0 +1,84 @@
+# Overrides for the keycloakx chart (codecentric): Keycloak, the platform's
+# single sign-on. ArgoCD and Grafana log in with OIDC, and oauth2-proxy puts
+# the UIs that have no login of their own behind it.
+# Defaults: https://github.com/codecentric/helm-charts/blob/master/charts/keycloakx/values.yaml
+#
+# Why this chart: Bitnami's Keycloak chart and images moved behind a paywall;
+# keycloakx runs the upstream quay.io/keycloak image unchanged.
+#
+# Dev (this file) runs start-dev with the built-in file database, which is
+# lost when the pod restarts. That is on purpose: the realm is code
+# (base/identity/realm/platform-realm.json) and is imported on every start,
+# so dev always matches git. Staging and prod (values/<env>/keycloak.yaml)
+# run in production mode on PostgreSQL.
+
+fullnameOverride: keycloak
+
+args:
+  - start-dev
+  - --import-realm
+
+# Plain HTTP behind Traefik, which sends X-Forwarded-* headers.
+proxy:
+  enabled: true
+  mode: xforwarded
+  http:
+    enabled: true
+
+# Serve at the root (/realms/platform), not the chart's legacy /auth prefix.
+http:
+  relativePath: /
+
+# Single replica with a local cache on dev; the chart's default would set up
+# JDBC_PING clustering.
+cache:
+  stack: custom
+
+extraEnv: |
+  - name: KC_CACHE
+    value: local
+  # The issuer every client sees: browsers reach it through Traefik on
+  # 127.0.0.1, pods through the same name, which kind-up.sh points at Traefik
+  # in CoreDNS.
+  - name: KC_HOSTNAME
+    value: http://keycloak.localhost
+  # Read by the realm file's placeholders to build each client's redirect URIs.
+  - name: PLATFORM_SCHEME
+    value: http
+  - name: PLATFORM_DOMAIN
+    value: localhost
+
+# Bootstrap admin, client secrets and demo user passwords, from External
+# Secrets (base/secrets/externalsecrets/identity.yaml).
+extraEnvFrom: |
+  - secretRef:
+      name: keycloak-env
+
+extraVolumes: |
+  - name: realm
+    configMap:
+      name: keycloak-realm
+extraVolumeMounts: |
+  - name: realm
+    mountPath: /opt/keycloak/data/import
+    readOnly: true
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+
+# Keycloak takes a minute to build its config on first start.
+startupProbe: |
+  httpGet:
+    path: /health
+    port: http-internal
+  initialDelaySeconds: 20
+  timeoutSeconds: 2
+  failureThreshold: 60
+  periodSeconds: 5
+
+serviceMonitor:
+  enabled: true
