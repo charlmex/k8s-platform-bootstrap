@@ -1,0 +1,14 @@
+# The platform realm as code. Keycloak imports it on start (--import-realm in
+# values/keycloak.yaml); an existing realm is left alone, so on dev, where the
+# database is ephemeral, a restart applies changes:
+#   kubectl -n identity rollout restart statefulset keycloak
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: identity
+configMapGenerator:
+  - name: keycloak-realm
+    files:
+      - platform-realm.json
+generatorOptions:
+  # values/keycloak.yaml mounts it by this exact name.
+  disableNameSuffixHash: true

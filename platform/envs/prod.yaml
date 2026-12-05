@@ -15,3 +15,12 @@ components:
     path: base/secrets/stores/aws
   ingress-routes:
     path: base/networking/ingressroute-overlays/prod
+  # Prometheus, Alertmanager and the Traefik dashboard aren't exposed here
+  # (see the ingress overlay), so there is nothing for oauth2-proxy to guard.
+  # Enable it together with routes that use the sso middleware.
+  oauth2-proxy:
+    enabled: false
+  # ArgoCD runs on the hub cluster (dev here), not on this one, so its OIDC
+  # secret isn't needed here.
+  argocd-sso:
+    enabled: false

@@ -1,0 +1,44 @@
+# Overrides for the oauth2-proxy chart: Keycloak login in front of the UIs
+# that have none of their own (Prometheus, Alertmanager, the Traefik
+# dashboard, the SeaweedFS filer).
+# Defaults: https://github.com/oauth2-proxy/manifests/blob/main/helm/oauth2-proxy/values.yaml
+#
+# How: their IngressRoutes use the "sso" Traefik middleware, a ForwardAuth to
+# this service. With a static 202 upstream, oauth2-proxy answers 202 for a
+# valid session and redirects to Keycloak otherwise ("ForwardAuth with static
+# upstreams" in the oauth2-proxy docs). Each protected host routes /oauth2/ here
+# for the callback (base/networking/traefik-ingressroutes/sso.yaml), so the
+# session cookie belongs to that host.
+
+config:
+  # client-id, client-secret, cookie-secret from External Secrets
+  # (base/secrets/externalsecrets/identity.yaml).
+  existingSecret: oauth2-proxy
+  emailDomains: ["*"]
+  upstreams: ["static://202"]
+
+extraArgs:
+  - --provider=keycloak-oidc
+  - --oidc-issuer-url=http://keycloak.localhost/realms/platform
+  - --code-challenge-method=S256
+  # Trust X-Forwarded-Host/-Uri from Traefik to build the callback URL and
+  # the redirect back to the page that was asked for.
+  - --reverse-proxy=true
+  - --skip-provider-button=true
+  - --whitelist-domain=.localhost
+  # Dev is plain HTTP.
+  - --cookie-secure=false
+  # Members of either group get in; anyone else in the realm doesn't.
+  - --allowed-group=platform-admins
+  - --allowed-group=developers
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi
+
+metrics:
+  serviceMonitor:
+    enabled: true
