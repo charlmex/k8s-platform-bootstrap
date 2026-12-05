@@ -41,7 +41,11 @@ velero backup-location get                 # default ... Available
 # 1. Something to lose
 kubectl create namespace dr-drill
 kubectl -n dr-drill create configmap marker --from-literal=writtenAt="$(date -u +%FT%TZ)"
-kubectl -n dr-drill create deployment app --image=registry.k8s.io/pause:3.10 --replicas=2
+# Kyverno denies containers without requests and a memory limit.
+kubectl -n dr-drill create deployment app --image=registry.k8s.io/pause:3.10 --replicas=2 \
+  --dry-run=client -o yaml \
+  | kubectl set resources --local -f - --requests=cpu=5m,memory=8Mi --limits=memory=16Mi -o yaml \
+  | kubectl apply -f -
 kubectl -n dr-drill rollout status deployment/app
 
 # 2. Back it up
