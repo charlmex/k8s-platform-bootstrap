@@ -139,6 +139,14 @@ components:
       name: seaweedfs
       version: 4.56.0
 
+  seaweedfs-bucket:
+    # Velero's bucket in SeaweedFS, as a Job that retries until SeaweedFS is up.
+    enabled: true
+    heavy: true
+    wave: 1
+    namespace: backup
+    path: base/backup
+
   velero:
     # Backup and restore of cluster resources and volumes. Where backups go is
     # per environment: values/<env>/velero.yaml.

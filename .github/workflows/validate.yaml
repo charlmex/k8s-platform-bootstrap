@@ -193,6 +193,8 @@ jobs:
 
           kubectl create namespace dr-drill
           kubectl -n dr-drill create configmap marker --from-literal=writtenAt="$(date -u +%FT%TZ)"
+          kubectl -n dr-drill create deployment app --image=registry.k8s.io/pause:3.10 --replicas=2
+          kubectl -n dr-drill rollout status deployment/app --timeout=120s
           before=$(kubectl -n dr-drill get configmap marker -o jsonpath='{.data.writtenAt}')
 
           # On failure, show why: the status, and Velero's own error lines.
@@ -216,6 +218,7 @@ jobs:
           check restore dr-drill
           after=$(kubectl -n dr-drill get configmap marker -o jsonpath='{.data.writtenAt}')
           test "$before" = "$after"
+          kubectl -n dr-drill rollout status deployment/app --timeout=120s
           echo "Restored in $(( $(date +%s) - start ))s"
 
       - name: Dump state on failure

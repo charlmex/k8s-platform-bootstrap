@@ -57,6 +57,17 @@
     },
     {
       "customType": "regex",
+      "description": "The SeaweedFS image in the bucket Job (base/backup)",
+      "managerFilePatterns": [
+        "/^base/backup/.+\\.yaml$/"
+      ],
+      "matchStrings": [
+        "image: (?<depName>chrislusf/seaweedfs):(?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "CLI versions in scripts, annotated with a '# renovate:' comment (scripts/install-tools.sh)",
       "managerFilePatterns": [
         "/^scripts/.+\\.sh$/"
@@ -67,6 +78,14 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "The bucket Job's SeaweedFS image moves with the seaweedfs chart.",
+      "matchDepNames": [
+        "seaweedfs",
+        "chrislusf/seaweedfs"
+      ],
+      "groupName": "seaweedfs"
+    },
     {
       "description": "A kind node image is built for one kind release: bump them together.",
       "matchDepNames": [
