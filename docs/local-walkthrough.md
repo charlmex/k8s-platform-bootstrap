@@ -46,7 +46,7 @@ chmod +x kubectl && sudo mv kubectl "$(which kubectl)"
 
 ### Memory
 
-The platform needs about 4 to 6 GB once everything is running (about 1 GB less with `PROFILE=lite scripts/kind-up.sh`, which skips Trivy). Check what is actually **available**, not just the total:
+The platform needs about 4 to 6 GB once everything is running (about 2.5 GB less with `PROFILE=lite scripts/kind-up.sh`, which skips Trivy, Loki, Alloy, SeaweedFS and Velero). Check what is actually **available**, not just the total:
 
 ```bash
 free -h | head -2
