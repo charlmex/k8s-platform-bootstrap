@@ -5,7 +5,7 @@
 #   2. kube-linter: the manifests we own (base/) follow best practices.
 #   3. kyverno test: the policies block and allow what they claim to.
 #
-# Needs: helm, yq, kubeconform, kube-linter, kyverno
+# Needs: helm, yq, kubectl, kubeconform, kube-linter, kyverno
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,8 +17,10 @@ scripts/render.sh
 echo "==> kubeconform"
 # CRD definitions themselves are skipped (they are schemas, not resources).
 # Kinds without a published schema are reported in the summary, not failed.
+# bootstrap/argocd holds kustomize inputs (partial patches), so it is checked
+# through its rendered output instead.
 find rendered clusters bootstrap base -name '*.yaml' \
-    -not -name kustomization.yaml -not -path 'base/security/kyverno-policies/tests/*' -print0 |
+    -not -path 'bootstrap/argocd/*' -not -path 'base/security/kyverno-policies/tests/*' -print0 |
   xargs -0 kubeconform \
     -strict -summary -output text \
     -kubernetes-version "$KUBE_VERSION" \

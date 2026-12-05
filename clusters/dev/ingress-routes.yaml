@@ -9,9 +9,11 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io/background
 spec:
-  project: default
+  project: platform
   destination:
     server: https://kubernetes.default.svc
+    # The IngressRoutes live next to the services they route to.
+    namespace: monitoring
   source:
     repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
     targetRevision: master

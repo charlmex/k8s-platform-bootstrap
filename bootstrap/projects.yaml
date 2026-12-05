@@ -1,0 +1,96 @@
+# ArgoCD projects: the guard rails around what each Application may deploy,
+# from where, and to where. kind-up.sh applies this file before anything else
+# (the Applications reference these projects), and the root app keeps it in
+# sync from git afterwards.
+#
+#   default    locked down: nothing may use it
+#   bootstrap  the root app only: this repo -> Application objects in argocd
+#   platform   every platform component: pinned chart repos + this repo ->
+#              the platform namespaces, with an explicit list of the
+#              cluster-scoped kinds the charts are allowed to create
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  # ArgoCD creates "default" with no restrictions and refuses to delete it.
+  # Emptying it means an Application that forgets to name a project cannot
+  # deploy anything, instead of being able to deploy anything anywhere.
+  description: Locked down. Use the platform or bootstrap project.
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: bootstrap
+  namespace: argocd
+spec:
+  description: The app of apps. May only create Applications and AppProjects in argocd.
+  sourceRepos:
+    - https://github.com/charlmex/k8s-platform-bootstrap.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: AppProject
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  description: Platform components (ingress, policy, monitoring, scanning).
+  # Only the Helm repos of the charts we pin, plus this repo for values and
+  # manifests. A typo'd or malicious repoURL in a PR fails the sync.
+  sourceRepos:
+    - https://github.com/charlmex/k8s-platform-bootstrap.git
+    - https://traefik.github.io/charts
+    - https://kyverno.github.io/kyverno/
+    - https://prometheus-community.github.io/helm-charts
+    - https://aquasecurity.github.io/helm-charts/
+    # clusters/optional
+    - https://falcosecurity.github.io/charts
+    - https://helm.releases.hashicorp.com
+    - https://charts.longhorn.io
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: traefik}
+    - {server: https://kubernetes.default.svc, namespace: kyverno}
+    - {server: https://kubernetes.default.svc, namespace: monitoring}
+    - {server: https://kubernetes.default.svc, namespace: trivy-system}
+    # kube-prometheus-stack creates Services in kube-system to scrape CoreDNS
+    # and the kubelet.
+    - {server: https://kubernetes.default.svc, namespace: kube-system}
+    # clusters/optional
+    - {server: https://kubernetes.default.svc, namespace: falco}
+    - {server: https://kubernetes.default.svc, namespace: vault}
+    - {server: https://kubernetes.default.svc, namespace: longhorn-system}
+  # Cluster-scoped kinds are where a chart can hurt the whole cluster, so they
+  # are allow-listed one by one. A chart upgrade that suddenly wants a new
+  # cluster-scoped kind fails the sync and has to be added here in review.
+  clusterResourceWhitelist:
+    - {group: "", kind: Namespace}
+    - {group: apiextensions.k8s.io, kind: CustomResourceDefinition}
+    - {group: rbac.authorization.k8s.io, kind: ClusterRole}
+    - {group: rbac.authorization.k8s.io, kind: ClusterRoleBinding}
+    - {group: admissionregistration.k8s.io, kind: MutatingWebhookConfiguration}
+    - {group: admissionregistration.k8s.io, kind: ValidatingWebhookConfiguration}
+    - {group: networking.k8s.io, kind: IngressClass}
+    - {group: policies.kyverno.io, kind: ValidatingPolicy}
+    - {group: aquasecurity.github.io, kind: ClusterComplianceReport}
+    # clusters/optional (Longhorn)
+    - {group: storage.k8s.io, kind: StorageClass}
+    - {group: storage.k8s.io, kind: CSIDriver}
+    - {group: scheduling.k8s.io, kind: PriorityClass}
+  # Quotas and limit ranges are set by the platform team for a namespace, not
+  # by the workload living in it.
+  namespaceResourceBlacklist:
+    - {group: "", kind: ResourceQuota}
+    - {group: "", kind: LimitRange}

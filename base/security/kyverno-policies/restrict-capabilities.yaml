@@ -1,0 +1,61 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-capabilities
+  annotations:
+    policies.kyverno.io/title: Drop all Linux capabilities
+    policies.kyverno.io/category: Pod Security Standards (Restricted)
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Pod Security Standards (Restricted) require every container to drop
+      ALL capabilities and add back at most NET_BIND_SERVICE. The default set
+      Docker grants (CHOWN, SETUID, NET_RAW, ...) is far more than an
+      application needs, and NET_RAW alone allows ARP and DNS spoofing inside
+      the cluster network. Audit first.
+spec:
+  validationActions: [Audit]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    # Kubernetes/kind system namespaces and Kyverno itself are out of scope.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kube-public, kube-node-lease, local-path-storage, kyverno]
+    # Matching the controllers, not only Pods, means the report names the
+    # Deployment or StatefulSet to fix, not just its Pods.
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, replicationcontrollers]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments, daemonsets, statefulsets, replicasets]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs, cronjobs]
+  variables:
+    - name: podSpec
+      expression: >-
+        object.spec.?jobTemplate.?spec.?template.?spec.orValue(
+        object.spec.?template.?spec.orValue(object.spec))
+    - name: allContainers
+      expression: >-
+        variables.podSpec.containers +
+        variables.podSpec.?initContainers.orValue([]) +
+        variables.podSpec.?ephemeralContainers.orValue([])
+  validations:
+    - expression: >-
+        variables.allContainers.all(c,
+        c.?securityContext.?capabilities.?drop.orValue([]).exists(d, d == 'ALL'))
+      message: "Every container must drop ALL capabilities (securityContext.capabilities.drop: [ALL])."
+    - expression: >-
+        variables.allContainers.all(c,
+        c.?securityContext.?capabilities.?add.orValue([]).all(a, a == 'NET_BIND_SERVICE'))
+      message: "Only NET_BIND_SERVICE may be added back (securityContext.capabilities.add)."

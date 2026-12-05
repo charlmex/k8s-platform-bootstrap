@@ -2,14 +2,18 @@
 # Render every Application in clusters/dev and clusters/optional to plain
 # manifests under rendered/, the same way ArgoCD would: upstream chart at the
 # pinned version + our values file, or a plain directory of manifests.
+# Also renders the ArgoCD install (bootstrap/argocd) with its patches applied.
 #
-# Needs: helm, yq (mikefarah v4)
+# Needs: helm, yq (mikefarah v4), kubectl
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 OUT=rendered
 KUBE_VERSION=${KUBE_VERSION:-1.37.0}
 rm -rf "$OUT" && mkdir -p "$OUT"
+
+echo "==> bootstrap/argocd: kustomize build"
+kubectl kustomize bootstrap/argocd > "$OUT/bootstrap-argocd.yaml"
 
 for app in clusters/dev/*.yaml clusters/optional/*.yaml; do
   name=$(yq '.metadata.name' "$app")

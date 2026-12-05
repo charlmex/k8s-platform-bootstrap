@@ -9,13 +9,12 @@ metadata:
     policies.kyverno.io/subject: Pod
     policies.kyverno.io/description: >-
       Without requests the scheduler packs pods blind, and without a memory
-      limit one leaking pod can get the whole node OOM-killed. This runs in
-      Audit mode: violations land in PolicyReports (kubectl get polr -A) instead
-      of being blocked, because several upstream charts do not set limits on
-      every container yet. Next step is to close those gaps through values and
-      switch this to Deny.
+      limit one leaking pod can get the whole node OOM-killed. This ran in
+      Audit mode until the PolicyReports were clean: ArgoCD gets its resources
+      from bootstrap/argocd/resources.yaml and every chart from its values
+      file, so it is now enforced.
 spec:
-  validationActions: [Audit]
+  validationActions: [Deny]
   evaluation:
     background:
       enabled: true

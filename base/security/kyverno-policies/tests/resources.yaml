@@ -83,3 +83,53 @@ spec:
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {memory: 32Mi}
+---
+# Meets every policy, including the Restricted ones.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hardened-pod
+  namespace: default
+spec:
+  securityContext:
+    runAsNonRoot: true
+  containers:
+    - name: app
+      image: nginxinc/nginx-unprivileged:1.27.3
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+          add: [NET_BIND_SERVICE]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 32Mi}
+---
+# Hardened except: one container opts back into root and adds SYS_ADMIN.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: root-override-deployment
+  namespace: default
+spec:
+  selector:
+    matchLabels: {app: root-override}
+  template:
+    metadata:
+      labels: {app: root-override}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: app
+          image: nginx:1.27.3
+          securityContext:
+            runAsNonRoot: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [SYS_ADMIN]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
