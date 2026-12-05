@@ -3,9 +3,9 @@
 # there is any, ends at Traefik.
 #
 # Two routes, as in ArgoCD's Traefik docs: the UI and API over HTTP, and the
-# CLI's gRPC (Content-Type application/grpc) forwarded as h2c. Name the port
-# when logging in from the CLI, or it probes 443 first:
-#   argocd login argocd.localhost:80 --plaintext
+# CLI's gRPC (Content-Type application/grpc) forwarded as h2c. Skip the CLI's
+# TLS probe, which Traefik would answer with its self-signed default cert:
+#   argocd login argocd.localhost:80 --plaintext --skip-test-tls
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
