@@ -86,7 +86,7 @@ cat <<'MSG'
 Installed. Try:
   velero backup get
   velero schedule get
-  argocd login argocd.localhost --grpc-web --plaintext --username admin \
+  argocd login argocd.localhost:80 --plaintext --username admin \
     --password "$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)"
   argocd app list
 MSG

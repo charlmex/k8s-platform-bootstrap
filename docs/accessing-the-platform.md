@@ -85,7 +85,7 @@ velero backup delete before-upgrade
 ### argocd
 
 ```bash
-argocd login argocd.localhost --grpc-web --plaintext --username admin \
+argocd login argocd.localhost:80 --plaintext --username admin \
   --password "$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d)"
 
 argocd app list                                # every app, sync and health
@@ -95,7 +95,7 @@ argocd app sync dev-loki                       # sync now instead of waiting
 argocd app history platform-dev
 ```
 
-`--plaintext` is right here: ArgoCD serves HTTP behind Traefik, and on dev Traefik serves HTTP too. On a cluster with a real domain, log in to `argocd.<env-domain>` without `--plaintext`.
+`--plaintext` and the explicit `:80` are right here: on dev Traefik serves HTTP only, and without a port the CLI first tries TLS on 443 and stops at Traefik's default certificate. The CLI's gRPC calls reach ArgoCD through a second route that forwards `application/grpc` as h2c (`base/networking/traefik-ingressroutes/argocd.yaml`). On a cluster with a real domain, log in to `argocd.<env-domain>` without the port or `--plaintext`.
 
 ## How it's wired
 
@@ -111,5 +111,6 @@ argocd app history platform-dev
 | A `*.localhost` URL returns 404 | The route isn't synced yet: `kubectl -n argocd get application dev-ingress-routes` |
 | `argocd.localhost` redirect-loops on a cluster created before this change | ArgoCD reads `server.insecure` at start: `kubectl -n argocd rollout restart deploy/argocd-server` |
 | velero or argocd: `no such host` for `*.localhost` | Add the `/etc/hosts` line above |
+| `argocd login` asks "server certificate had error ... Proceed insecurely?" | You left out `:80`: `argocd login argocd.localhost:80 --plaintext` |
 | `velero backup get` shows nothing, but `kubectl -n backup get backups` does | velero is looking in its default namespace: `velero client config set namespace=backup` (install-tools.sh does this) |
 | `velero backup logs` hangs or fails on dev | `s3.localhost` must resolve (`getent hosts s3.localhost`) and `dev-ingress-routes` must be synced |
