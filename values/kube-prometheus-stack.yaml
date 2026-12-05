@@ -1,9 +1,35 @@
 # Overrides for the upstream kube-prometheus-stack chart.
 # Defaults: https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/values.yaml
 
-# Not needed for a dev cluster; turn it on once there is somewhere to route alerts.
+# Alertmanager groups and routes the alerts from Prometheus. Every alert goes
+# to the "null" receiver until a real one is configured, so alerts are visible
+# in the Alertmanager UI (port-forward svc/kube-prometheus-stack-alertmanager
+# 9093) but nobody is paged. To route them, add a receiver here (Slack,
+# PagerDuty, email) with its secret from External Secrets, and point
+# route.receiver at it.
 alertmanager:
-  enabled: false
+  enabled: true
+  alertmanagerSpec:
+    retention: 72h
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
+  config:
+    route:
+      receiver: "null"
+      group_by: [alertname, namespace]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+      routes:
+        # Always firing by design: proves the alert pipeline works end to end.
+        - matchers: ['alertname = "Watchdog"']
+          receiver: "null"
+    receivers:
+      - name: "null"
 
 # On kind the control-plane components bind to 127.0.0.1, so Prometheus cannot
 # scrape them and their targets show as permanently down. Disabled to keep the
@@ -47,6 +73,15 @@ grafana:
       memory: 128Mi
     limits:
       memory: 256Mi
+  # Logs next to metrics: Loki (values/loki.yaml) in the logging namespace.
+  # On a lite cluster Loki isn't deployed and this datasource just shows as
+  # unreachable.
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      url: http://loki.logging.svc:3100
+      access: proxy
   # The dashboard and datasource sidecars are separate containers and need
   # their own resources, or require-requests-limits rejects the Deployment.
   sidecar:
