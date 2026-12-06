@@ -189,6 +189,13 @@ scripts/validate.sh
 3. CI renders the new version for every environment, validates it, and deploys dev to kind.
 4. To let staging run it before prod, put the new version under that component in `platform/envs/staging.yaml` first, and move it to `platform/values.yaml` once it has proven itself.
 
+## Roadmap
+
+1. **Optional staging and prod kind clusters**: `kind-up.sh --clusters staging,prod`, refused when there isn't enough free memory, each registered in the same ArgoCD so the ApplicationSet deploys all three environments from one hub.
+2. **RKE2 bootstrap** (`clusters/rke2`) for a VM or home lab: install script or Ansible, Traefik instead of the built-in ingress-nginx, local-path or Longhorn storage, tested in CI on a GitHub runner.
+3. **EKS, then AKS** with OpenTofu: cluster, network, workload identity for External Secrets and Velero, backup bucket. CI validates them (real clusters cost money).
+4. **Keycloak federated to LDAP**: an OpenLDAP as the user source, as in a typical company setup.
+
 ## Next steps
 
 - Move the Restricted policies to Deny once the charts set a securityContext through values.
