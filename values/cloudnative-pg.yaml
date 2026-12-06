@@ -1,0 +1,15 @@
+# Overrides for the cloudnative-pg chart (the operator; databases are Cluster
+# resources in the tenants' own namespaces).
+# Defaults: https://github.com/cloudnative-pg/charts/blob/main/charts/cloudnative-pg/values.yaml
+
+monitoring:
+  # Scrape the operator itself. Each database's metrics are enabled on its
+  # Cluster resource.
+  podMonitorEnabled: true
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

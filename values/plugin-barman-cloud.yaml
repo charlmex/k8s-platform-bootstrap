@@ -1,0 +1,11 @@
+# Overrides for the plugin-barman-cloud chart: backups and WAL archiving for
+# CloudNativePG through object storage. A tenant points its Cluster at an
+# ObjectStore resource; the plugin adds a sidecar to the Postgres pods.
+# Defaults: https://github.com/cloudnative-pg/charts/blob/main/charts/plugin-barman-cloud/values.yaml
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi

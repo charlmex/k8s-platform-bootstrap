@@ -1,0 +1,124 @@
+name: demo-app
+
+# Pull requests: unit tests, then the real image against a real Postgres.
+# A demo-app-v* tag: the same, then publish ghcr.io/charlmex/demo-app:<version>
+# and sign it with cosign (keyless). Kyverno's verify-image-signatures policy
+# admits ghcr.io/charlmex images only with a signature from a workflow on
+# master or a tag, so a tag is the release.
+on:
+  pull_request:
+    paths:
+      - apps/demo-app/**
+      - .github/workflows/demo-app.yaml
+  push:
+    tags: ['demo-app-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/charlmex/demo-app
+
+jobs:
+  test:
+    name: Test and smoke-test the image
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: pg
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 12
+    defaults:
+      run:
+        working-directory: apps/demo-app
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/demo-app/go.mod
+          cache-dependency-path: apps/demo-app/go.sum
+
+      - run: go vet ./...
+      - run: go test -race ./...
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: apps/demo-app
+          load: true
+          tags: demo-app:test
+
+      - name: Run the image against Postgres
+        run: |
+          set -x
+          # Read-only root filesystem, as on the cluster.
+          docker run -d --name app --network host --read-only \
+            -e DATABASE_URL=postgres://postgres:pg@localhost:5432/postgres demo-app:test
+          for i in $(seq 1 30); do curl -fsS localhost:8080/readyz && break; sleep 1; done
+          curl -fsS localhost:8080/readyz
+          curl -fsS localhost:8080/api/notes -d '{"text":"from CI"}' | jq -e '.id > 0'
+          curl -fsS localhost:8080/api/notes | jq -e '.[0].text == "from CI"'
+          curl -fsS localhost:8080/metrics |
+            grep -F 'http_requests_total{code="201",method="POST",route="/api/notes"} 1'
+
+      - name: Logs
+        if: always()
+        run: docker logs app || true
+
+  release:
+    name: Publish and sign
+    if: startsWith(github.ref, 'refs/tags/demo-app-v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # push the image and its signature
+      id-token: write   # GitHub OIDC token for keyless signing
+    steps:
+      - uses: actions/checkout@v6
+
+      - id: version
+        run: echo "version=${GITHUB_REF_NAME#demo-app-v}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: apps/demo-app
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+
+      - uses: sigstore/cosign-installer@v4
+
+      # Sign the digest, never a tag: a tag can be moved, a digest can't.
+      - name: Sign
+        run: cosign sign --yes "$IMAGE@${{ steps.build.outputs.digest }}"
+
+      # The same check the cluster makes before admitting it.
+      - name: Verify
+        run: |
+          cosign verify "$IMAGE@${{ steps.build.outputs.digest }}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/charlmex/[^/]+/\.github/workflows/[^@]+@refs/(heads/(main|master)|tags/.+)$' \
+            > /dev/null
+          echo "Published and signed $IMAGE:${{ steps.version.outputs.version }} (${{ steps.build.outputs.digest }})"

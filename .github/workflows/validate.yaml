@@ -97,8 +97,8 @@ jobs:
           fi
           grep -q 'require-requests-limits' err.txt
           # An image from ghcr.io/charlmex/ without a CI signature is refused.
-          if kubectl run unsigned-test -n default --image=ghcr.io/charlmex/demo-app:0.2.1 \
-               --overrides='{"spec":{"containers":[{"name":"unsigned-test","image":"ghcr.io/charlmex/demo-app:0.2.1","resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}' 2>err.txt; then
+          if kubectl run unsigned-test -n default --image=ghcr.io/charlmex/unsigned-test:0.0.1 \
+               --overrides='{"spec":{"containers":[{"name":"unsigned-test","image":"ghcr.io/charlmex/unsigned-test:0.0.1","resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}' 2>err.txt; then
             echo "Kyverno admitted an unsigned ghcr.io/charlmex image"; exit 1
           fi
           cat err.txt

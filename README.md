@@ -17,6 +17,10 @@ What gets deployed to every environment:
 | Velero | Nightly backups and restores of cluster resources and volumes | `vmware-tanzu/velero` 12.2.5 |
 | SeaweedFS | S3-compatible object store for Velero on dev (staging/prod use cloud storage) | `seaweedfs/seaweedfs` 4.56.0 |
 | Platform alerts | Alert rules for GitOps drift, policy enforcement, fixable critical CVEs and the log pipeline, plus ServiceMonitors for ArgoCD and Kyverno | manifests in this repo |
+| cert-manager | Certificates; mTLS between CloudNativePG and its backup plugin | `jetstack/cert-manager` v1.21.3 |
+| CloudNativePG | Postgres operator: a team gets a database from a `Cluster` resource | `cloudnative-pg/cloudnative-pg` 0.29.2 |
+| Barman Cloud plugin | Postgres backups and WAL archiving to object storage, point-in-time recovery | `cloudnative-pg/plugin-barman-cloud` 0.9.0 |
+| Argo Rollouts | Canary and blue-green rollouts, promoted or rolled back by metrics | `argoproj/argo-helm/argo-rollouts` 2.43.12 |
 | Trivy Operator | Continuous vulnerability and config scanning | `aquasecurity/trivy-operator` 0.38.1 |
 | Kyverno policies | 6 validating policies + image signature verification (see below) | manifests in this repo |
 | IngressRoutes | dev: `grafana.localhost`, `prometheus.localhost`; staging/prod: Grafana on its own domain over HTTPS | manifests + kustomize overlays in this repo |
@@ -53,6 +57,8 @@ docs/
   local-walkthrough.md    step-by-step local run, verification and troubleshooting
   signing-images.md       how CI signs images so verify-image-signatures admits them
   backup-and-restore.md   what Velero protects, the restore drill, full cluster loss
+apps/
+  demo-app/               example tenant workload: Go notes API on Postgres, released and signed by .github/workflows/demo-app.yaml
 scripts/
   kind-up.sh              create cluster, install ArgoCD, register it as dev, apply root
   wait-for-apps.sh        block until every Application is Synced + Healthy
@@ -183,5 +189,5 @@ scripts/validate.sh
 - Move the Restricted policies to Deny once the charts set a securityContext through values.
 - Loki on object storage for staging and prod, and a real Alertmanager receiver.
 - Route Alertmanager to a real receiver, with its webhook URL as an ExternalSecret.
-- cert-manager for real certificates on the staging and prod ingress.
+- Issuers for real certificates on the staging and prod ingress (cert-manager is installed).
 - keycloak-config-cli to keep the staging and prod realms in step with `platform-realm.json` after the first import.

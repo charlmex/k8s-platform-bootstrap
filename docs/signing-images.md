@@ -21,6 +21,11 @@ the image that was verified is the one that runs even if the tag moves later.
 
 ## Signing in CI
 
+This repository does it for its own example app: `.github/workflows/demo-app.yaml`
+publishes and signs `ghcr.io/charlmex/demo-app` when a `demo-app-v*` tag is
+pushed, then runs `cosign verify` with the policy's identity. The core of it,
+for any other repository:
+
 Add this to the workflow that builds and pushes the image (for example in the
 application's repository). The job needs `id-token: write` to get the OIDC token
 and `packages: write` to push the signature next to the image.
