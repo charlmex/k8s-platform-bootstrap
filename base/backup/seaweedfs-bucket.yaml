@@ -8,11 +8,42 @@
 # Unavailable with NoSuchBucket. This Job keeps retrying until SeaweedFS
 # answers, whenever that is. Creating a bucket is idempotent.
 #
-# It is an ArgoCD Sync hook rather than a plain resource: a Job's pod template
-# is immutable, so a plain Job could never be updated on a running cluster
-# (adding a bucket failed the diff with "field is immutable"). A hook is
-# deleted and run again on every sync of this app, i.e. whenever this file
-# changes.
+# How it is wired:
+# - The Job is an ArgoCD Sync hook, not a plain resource: a Job's pod template
+#   is immutable, so a plain Job can't be updated on a running cluster
+#   ("field is immutable"). A hook is deleted and run again on every sync.
+# - ArgoCD only syncs an app that is OutOfSync, and hooks don't count, so the
+#   bucket list and the script live in this ConfigMap. Changing either makes
+#   the app OutOfSync, the sync applies the ConfigMap (wave -1) and then runs
+#   the Job (wave 0) with it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: seaweedfs-buckets
+  namespace: backup
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  # velero: Velero's backups. postgres: CloudNativePG backups and WAL.
+  buckets: velero postgres
+  create-buckets.sh: |
+    set -eu
+    # Wait up to 10 minutes for SeaweedFS, then let the Job retry.
+    for i in $(seq 1 120); do
+      if existing=$(echo s3.bucket.list | weed shell 2>/dev/null); then break; fi
+      [ "$i" = 120 ] && { echo "SeaweedFS not reachable yet"; exit 1; }
+      sleep 5
+    done
+    for b in $(cat /config/buckets); do
+      if printf '%s\n' "$existing" | awk -v b="$b" '$1 == b {found=1} END {exit !found}'; then
+        echo "Bucket $b already exists"
+      else
+        echo "s3.bucket.create --name $b" | weed shell
+        echo s3.bucket.list | weed shell | awk -v b="$b" '$1 == b {found=1} END {exit !found}'
+        echo "Created bucket $b"
+      fi
+    done
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -57,26 +88,7 @@ spec:
               value: seaweedfs-all-in-one.backup:9333
             - name: WEED_CLUSTER_SW_FILER
               value: seaweedfs-all-in-one.backup:8888
-          command:
-            - /bin/sh
-            - -ec
-            - |
-              # Wait up to 10 minutes for SeaweedFS, then let the Job retry.
-              for i in $(seq 1 120); do
-                if buckets=$(echo s3.bucket.list | weed shell 2>/dev/null); then break; fi
-                [ "$i" = 120 ] && { echo "SeaweedFS not reachable yet"; exit 1; }
-                sleep 5
-              done
-              # velero: Velero's backups. postgres: CloudNativePG backups and WAL.
-              for b in velero postgres; do
-                if printf '%s\n' "$buckets" | awk -v b="$b" '$1 == b {found=1} END {exit !found}'; then
-                  echo "Bucket $b already exists"
-                else
-                  echo "s3.bucket.create --name $b" | weed shell
-                  echo s3.bucket.list | weed shell | awk -v b="$b" '$1 == b {found=1} END {exit !found}'
-                  echo "Created bucket $b"
-                fi
-              done
+          command: [/bin/sh, /config/create-buckets.sh]
           resources:
             requests:
               cpu: 10m
@@ -86,6 +98,12 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: config
+              mountPath: /config
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: config
+          configMap:
+            name: seaweedfs-buckets
