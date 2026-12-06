@@ -89,6 +89,8 @@ Browsers resolve `*.localhost` by themselves. Go CLIs ask the system resolver, w
 echo '127.0.0.1 argocd.localhost s3.localhost' | sudo tee -a /etc/hosts
 ```
 
+WSL rewrites `/etc/hosts` every time it starts. To keep the line, add `generateHosts = false` under `[network]` in `/etc/wsl.conf`.
+
 ### velero
 
 GitOps is how the platform's backup **policy** changes: the schedule, retention and storage location in `values/velero.yaml`. The CLI is for everything you do **now**:
@@ -108,7 +110,7 @@ velero backup delete before-upgrade
 
 `describe --details` and `logs` download from object storage. On dev that's `s3.localhost`, which is the backup location's `publicUrl` in `values/dev/velero.yaml`.
 
-[docs/backup-and-restore.md](backup-and-restore.md) has the restore drill with these commands.
+A restore never overwrites what is already there. Restoring into a namespace that still exists changes nothing: every object that exists shows up as a "could not restore, ... already exists" warning, and the restore still reports Completed. To see a restore actually bring things back, delete first. [docs/backup-and-restore.md](backup-and-restore.md) has that restore drill: a throwaway namespace with a ConfigMap and a Deployment, backed up, deleted and restored.
 
 ### argocd
 

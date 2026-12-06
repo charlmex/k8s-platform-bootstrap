@@ -1,0 +1,83 @@
+# Creates Velero's bucket in SeaweedFS (dev only; staging and prod back up to
+# the cloud's object storage).
+#
+# The seaweedfs chart can do this itself, but as a Helm post-install hook,
+# which ArgoCD runs only at the end of a sync that succeeded. On a slow first
+# boot the SeaweedFS pod can sit waiting long enough for that sync to fail, and
+# the bucket is then never created: Velero's backup location stays
+# Unavailable with NoSuchBucket. As a plain Job it keeps retrying until
+# SeaweedFS answers, whenever that is. Creating the bucket is idempotent.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seaweedfs-velero-bucket
+  namespace: backup
+  annotations:
+    # A Job's pod template can't be changed in place (e.g. an image bump).
+    argocd.argoproj.io/sync-options: Replace=true
+    # No TTL: ArgoCD would recreate a Job the TTL deleted, and re-run it on
+    # every sync after that.
+    ignore-check.kube-linter.io/job-ttl-seconds-after-finished: "ArgoCD-managed Job"
+spec:
+  # Pod retries back off up to 6 minutes apart: this covers a couple of hours.
+  backoffLimit: 20
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: seaweedfs-velero-bucket
+        app.kubernetes.io/part-of: backup
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: create-bucket
+          image: chrislusf/seaweedfs:4.56
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            # weed shell writes its history under $HOME.
+            - name: HOME
+              value: /tmp
+            - name: WEED_CLUSTER_DEFAULT
+              value: sw
+            - name: WEED_CLUSTER_SW_MASTER
+              value: seaweedfs-all-in-one.backup:9333
+            - name: WEED_CLUSTER_SW_FILER
+              value: seaweedfs-all-in-one.backup:8888
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              # Wait up to 10 minutes for SeaweedFS, then let the Job retry.
+              for i in $(seq 1 120); do
+                if buckets=$(echo s3.bucket.list | weed shell 2>/dev/null); then break; fi
+                [ "$i" = 120 ] && { echo "SeaweedFS not reachable yet"; exit 1; }
+                sleep 5
+              done
+              if printf '%s\n' "$buckets" | awk '$1 == "velero" {found=1} END {exit !found}'; then
+                echo "Bucket velero already exists"
+              else
+                echo s3.bucket.create --name velero | weed shell
+                echo s3.bucket.list | weed shell | awk '$1 == "velero" {found=1} END {exit !found}'
+                echo "Created bucket velero"
+              fi
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

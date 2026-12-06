@@ -41,6 +41,12 @@ velero backup-location get                 # default ... Available
 # 1. Something to lose
 kubectl create namespace dr-drill
 kubectl -n dr-drill create configmap marker --from-literal=writtenAt="$(date -u +%FT%TZ)"
+# Kyverno denies containers without requests and a memory limit.
+kubectl -n dr-drill create deployment app --image=registry.k8s.io/pause:3.10 --replicas=2 \
+  --dry-run=client -o yaml \
+  | kubectl set resources --local -f - --requests=cpu=5m,memory=8Mi --limits=memory=16Mi -o yaml \
+  | kubectl apply -f -
+kubectl -n dr-drill rollout status deployment/app
 
 # 2. Back it up
 velero backup create dr-drill --include-namespaces dr-drill --ttl 1h --wait
@@ -54,7 +60,8 @@ velero restore create dr-drill --from-backup dr-drill --wait
 velero restore get dr-drill                # STATUS Completed
 
 # 5. Check, and stop the clock
-kubectl -n dr-drill get configmap marker -o jsonpath='{.data.writtenAt}{"\n"}'; date +%T
+kubectl -n dr-drill get configmap marker -o jsonpath='{.data.writtenAt}{"\n"}'
+kubectl -n dr-drill rollout status deployment/app; date +%T
 ```
 
 The time between steps 3 and 5 is the restore time for that namespace. CI
