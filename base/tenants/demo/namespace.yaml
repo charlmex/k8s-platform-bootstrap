@@ -1,0 +1,42 @@
+# Onboarding of the "demo" team, owned by the platform team: the namespace and
+# its limits, and the secrets the team may use. Synced through the
+# tenant-onboarding AppProject. The team's own manifests
+# (apps/demo-app/deploy) sync through the tenants AppProject, which can't
+# create anything in this file. A new team is a copy of this directory plus
+# one component in platform/values.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo
+  labels:
+    platform.charlmex.io/tenant: demo
+---
+# What the whole team may use, so one tenant can't starve the platform.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: demo
+  namespace: demo
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 2Gi
+    limits.memory: 4Gi
+    persistentvolumeclaims: "5"
+    requests.storage: 10Gi
+---
+# Defaults for any container that sets no resources of its own (an init or
+# helper container, say), so the quota above can account for it.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: demo
+  namespace: demo
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 10m
+        memory: 32Mi
+      default:
+        memory: 256Mi

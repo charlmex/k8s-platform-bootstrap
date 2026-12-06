@@ -209,6 +209,31 @@ components:
       name: argo-rollouts
       version: 2.43.12
 
+  # Tenants. Each team is two components: its onboarding (namespace, quota,
+  # the secrets it may use), owned by the platform team and synced through the
+  # tenant-onboarding AppProject, and its own
+  # manifests, synced through the tenants AppProject, which may only create
+  # workload kinds in the team's namespace.
+  tenant-demo:
+    enabled: true
+    heavy: true
+    project: tenant-onboarding
+    wave: 2
+    namespace: demo
+    path: base/tenants/demo
+    syncOptions: [SkipDryRunOnMissingResource=true]
+
+  demo-app:
+    # Example tenant workload (apps/demo-app): API, Postgres with backups,
+    # canary rollout, SLO alerts and a dashboard.
+    enabled: true
+    heavy: true
+    project: tenants
+    wave: 3
+    namespace: demo
+    path: apps/demo-app/deploy
+    syncOptions: [SkipDryRunOnMissingResource=true]
+
   sso-realm:
     # The Keycloak realm as code: users, groups and the OIDC clients for
     # ArgoCD, Grafana and oauth2-proxy (base/identity/realm).

@@ -166,3 +166,66 @@ spec:
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
     - {group: external-secrets.io, kind: ExternalSecret}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: tenant-onboarding
+  namespace: argocd
+spec:
+  description: A team's namespace, quota and the secrets it may use (base/tenants). Owned by the platform team.
+  sourceRepos:
+    - https://github.com/charlmex/k8s-platform-bootstrap.git
+  # The tenants' namespaces, as in the tenants project below.
+  destinations:
+    - {server: '*', namespace: demo}
+  clusterResourceWhitelist:
+    - {group: "", kind: Namespace}
+  # Exactly what onboarding is: the limits the platform project may not set
+  # (its namespaceResourceBlacklist), and the team's ExternalSecrets.
+  namespaceResourceWhitelist:
+    - {group: "", kind: ResourceQuota}
+    - {group: "", kind: LimitRange}
+    - {group: external-secrets.io, kind: ExternalSecret}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: tenants
+  namespace: argocd
+spec:
+  description: Teams' own workloads. Workload kinds only, in the team's namespace.
+  sourceRepos:
+    - https://github.com/charlmex/k8s-platform-bootstrap.git
+  # One namespace per team. A new team adds its namespace here (and its
+  # onboarding in base/tenants).
+  destinations:
+    - {server: '*', namespace: demo}
+  # Nothing cluster-scoped, and only these kinds in the namespace. Not
+  # Namespaces, quotas, RBAC or ExternalSecrets: those come with the team's
+  # onboarding, from the platform team.
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: "", kind: Service}
+    - {group: "", kind: ConfigMap}
+    - {group: argoproj.io, kind: Rollout}
+    - {group: argoproj.io, kind: AnalysisTemplate}
+    - {group: postgresql.cnpg.io, kind: Cluster}
+    - {group: postgresql.cnpg.io, kind: ScheduledBackup}
+    - {group: postgresql.cnpg.io, kind: Backup}
+    - {group: barmancloud.cnpg.io, kind: ObjectStore}
+    - {group: monitoring.coreos.com, kind: ServiceMonitor}
+    - {group: monitoring.coreos.com, kind: PodMonitor}
+    - {group: monitoring.coreos.com, kind: PrometheusRule}
+    - {group: traefik.io, kind: IngressRoute}
+  # The Keycloak group "developers" can see and sync the team's apps in
+  # ArgoCD, and nothing of the platform (argocd-rbac-cm gives them read-only
+  # everywhere else).
+  roles:
+    - name: developers
+      description: The team's developers
+      groups: [developers]
+      policies:
+        - p, proj:tenants:developers, applications, get, tenants/*, allow
+        - p, proj:tenants:developers, applications, sync, tenants/*, allow
+        - p, proj:tenants:developers, applications, action/argoproj.io/Rollout/*, tenants/*, allow

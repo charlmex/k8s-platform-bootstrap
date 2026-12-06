@@ -121,6 +121,10 @@ grafana:
         memory: 64Mi
       limits:
         memory: 128Mi
+    # Teams ship dashboards with their app, as ConfigMaps labelled
+    # grafana_dashboard in their own namespace (apps/demo-app/deploy).
+    dashboards:
+      searchNamespace: ALL
 
 prometheusOperator:
   resources:
