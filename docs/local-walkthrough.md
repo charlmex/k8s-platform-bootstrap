@@ -46,7 +46,7 @@ chmod +x kubectl && sudo mv kubectl "$(which kubectl)"
 
 ### Memory
 
-The platform needs about 5 to 7 GB once everything is running (Keycloak alone takes 0.5 to 1 GB) (about 2.5 GB less with `PROFILE=lite scripts/kind-up.sh`, which skips Trivy, Loki, Alloy, SeaweedFS and Velero). Check what is actually **available**, not just the total:
+The platform needs about 5.5 to 7.5 GB once everything is running (Keycloak alone takes 0.5 to 1 GB) (about 3 GB less with `PROFILE=lite scripts/kind-up.sh`, which skips Trivy, Loki, Alloy, SeaweedFS, Velero, cert-manager, CloudNativePG and Argo Rollouts). Check what is actually **available**, not just the total:
 
 ```bash
 free -h | head -2
@@ -131,14 +131,14 @@ The child apps are ordered with sync waves:
 | -2 | `dev-external-secrets` | Later waves read the Secrets it creates |
 | -1 | `dev-traefik`, `dev-kyverno`, `dev-secrets`, `dev-sso-realm` | CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of; the Secrets and the Keycloak realm Keycloak starts from |
 | 0 | `dev-kube-prometheus-stack`, `dev-seaweedfs`, `dev-keycloak`, `dev-argocd-sso` | The `ServiceMonitor` and `PrometheusRule` CRDs; Keycloak and ArgoCD's OIDC secret |
-| 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts`, `dev-velero`, `dev-seaweedfs-bucket`, `dev-oauth2-proxy` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy); oauth2-proxy needs Keycloak up, the bucket Job needs SeaweedFS up |
-| 2 | `dev-alloy` | Ships logs to Loki, so it starts once Loki is Healthy |
+| 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts`, `dev-velero`, `dev-seaweedfs-bucket`, `dev-oauth2-proxy`, `dev-cert-manager`, `dev-cloudnative-pg`, `dev-argo-rollouts` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy); oauth2-proxy needs Keycloak up, the bucket Job needs SeaweedFS up |
+| 2 | `dev-alloy`, `dev-plugin-barman-cloud` | Alloy ships logs to Loki, so it starts once Loki is Healthy; the backup plugin needs cert-manager and the CloudNativePG operator |
 
 You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Kyverno pods are a few minutes older than the monitoring pods, then Trivy and Loki appear, and Alloy last.
 
 The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
 
-**Expected:** 20 Applications `Synced  Healthy`: `root`, `platform-dev` and the 18 `dev-*` components (12 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS, its bucket Job and Velero).
+**Expected:** 24 Applications `Synced  Healthy`: `root`, `platform-dev` and the 22 `dev-*` components (12 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS, its bucket Job, Velero, cert-manager, CloudNativePG, its backup plugin and Argo Rollouts).
 
 ## 3. Check the UIs
 
@@ -212,11 +212,11 @@ kubectl create deployment t5 --image=nginx:1.27 --dry-run=client -o yaml |
   kubectl apply -f -
 
 # unsigned image from ghcr.io/charlmex -> denied by verify-image-signatures
-kubectl run t6 --image=ghcr.io/charlmex/demo-app:0.2.1 \
-  --overrides='{"spec":{"containers":[{"name":"t6","image":"ghcr.io/charlmex/demo-app:0.2.1","resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}'
+kubectl run t6 --image=ghcr.io/charlmex/unsigned-test:0.0.1 \
+  --overrides='{"spec":{"containers":[{"name":"t6","image":"ghcr.io/charlmex/unsigned-test:0.0.1","resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}'
 ```
 
-**Expected:** t1 to t4 fail with `admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy ... failed: <message>`. t5 is created. t6 fails with `verify-image-signatures`: that image was pushed without a CI signature (see [signing-images.md](signing-images.md)).
+**Expected:** t1 to t4 fail with `admission webhook "vpol.validate.kyverno.svc-fail" denied the request: Policy ... failed: <message>`. t5 is created. t6 fails with `verify-image-signatures`: nothing under that name carries a CI signature (see [signing-images.md](signing-images.md)). `ghcr.io/charlmex/demo-app`, which is signed, is admitted.
 
 The `-fail` in the webhook name means it is fail-closed: if Kyverno is down, matching requests are rejected rather than let through unchecked. That is the safer choice, and it is why a production cluster runs the admission controller with 3 replicas (see `values/kyverno.yaml`).
 

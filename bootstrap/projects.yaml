@@ -73,6 +73,9 @@ spec:
     - https://vmware-tanzu.github.io/helm-charts
     - https://codecentric.github.io/helm-charts
     - https://oauth2-proxy.github.io/manifests
+    - https://charts.jetstack.io
+    - https://cloudnative-pg.github.io/charts
+    - https://argoproj.github.io/argo-helm
     # disabled by default
     - https://falcosecurity.github.io/charts
     - https://helm.releases.hashicorp.com
@@ -89,6 +92,9 @@ spec:
     - {server: '*', namespace: platform-secrets}
     - {server: '*', namespace: backup}
     - {server: '*', namespace: identity}
+    - {server: '*', namespace: cert-manager}
+    - {server: '*', namespace: cnpg-system}
+    - {server: '*', namespace: argo-rollouts}
     # kube-prometheus-stack creates Services in kube-system to scrape CoreDNS
     # and the kubelet.
     - {server: '*', namespace: kube-system}

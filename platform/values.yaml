@@ -159,6 +159,56 @@ components:
       name: velero
       version: 12.2.5
 
+  # What tenant workloads build on: certificates, Postgres and progressive
+  # delivery. Wave 1 because their ServiceMonitors and PodMonitors need the
+  # CRDs from kube-prometheus-stack.
+  cert-manager:
+    # Certificates. Needed by the Barman Cloud plugin (mTLS with the
+    # CloudNativePG operator), and ready for real TLS later.
+    enabled: true
+    heavy: true
+    wave: 1
+    namespace: cert-manager
+    chart:
+      repoURL: https://charts.jetstack.io
+      name: cert-manager
+      version: v1.21.3
+
+  cloudnative-pg:
+    # Postgres operator: a team asks for a database with a Cluster resource.
+    enabled: true
+    heavy: true
+    wave: 1
+    namespace: cnpg-system
+    chart:
+      repoURL: https://cloudnative-pg.github.io/charts
+      name: cloudnative-pg
+      version: 0.29.2
+
+  plugin-barman-cloud:
+    # Postgres backups and WAL archiving to object storage (SeaweedFS on dev),
+    # for point-in-time recovery. Must live next to the operator, and needs
+    # cert-manager up first.
+    enabled: true
+    heavy: true
+    wave: 2
+    namespace: cnpg-system
+    chart:
+      repoURL: https://cloudnative-pg.github.io/charts
+      name: plugin-barman-cloud
+      version: 0.9.0
+
+  argo-rollouts:
+    # Canary and blue-green rollouts, promoted or rolled back by metrics.
+    enabled: true
+    heavy: true
+    wave: 1
+    namespace: argo-rollouts
+    chart:
+      repoURL: https://argoproj.github.io/argo-helm
+      name: argo-rollouts
+      version: 2.43.12
+
   sso-realm:
     # The Keycloak realm as code: users, groups and the OIDC clients for
     # ArgoCD, Grafana and oauth2-proxy (base/identity/realm).

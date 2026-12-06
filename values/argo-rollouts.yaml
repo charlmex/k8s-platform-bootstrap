@@ -1,0 +1,19 @@
+# Overrides for the argo-rollouts chart.
+# Defaults: https://github.com/argoproj/argo-helm/blob/main/charts/argo-rollouts/values.yaml
+
+controller:
+  replicas: 1
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+# The kubectl argo rollouts plugin and ArgoCD's UI already show rollouts.
+dashboard:
+  enabled: false
