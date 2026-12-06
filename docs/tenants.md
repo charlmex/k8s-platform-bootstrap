@@ -20,7 +20,9 @@ It runs on the full profile only (`PROFILE=lite` skips it).
 
 A team's setup is split in two, by who owns it:
 
-- **Onboarding**, `base/tenants/demo/`, synced by the `platform` project. It
+- **Onboarding**, `base/tenants/demo/`, synced by the `tenant-onboarding`
+  project, which may create only Namespaces, quotas, limit ranges and
+  ExternalSecrets. It
   holds the namespace, quota, limit range and the ExternalSecrets the team may
   use. The secret store can read every secret in it, so teams don't write
   ExternalSecrets of their own. The platform hands them exactly the ones they
@@ -38,8 +40,8 @@ Both are components in `platform/values.yaml` (`tenant-demo` in wave 2,
 ### Onboarding a new team
 
 1. Copy `base/tenants/demo/` to `base/tenants/<team>/` and rename the namespace.
-2. Add the namespace to the `tenants` project's destinations, and to the
-   `platform` project's (`bootstrap/projects.yaml`).
+2. Add the namespace to the destinations of the `tenant-onboarding` and
+   `tenants` projects (`bootstrap/projects.yaml`).
 3. Add two components to `platform/values.yaml`: `tenant-<team>` (path
    `base/tenants/<team>`) and the team's app (project `tenants`).
 

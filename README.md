@@ -36,7 +36,7 @@ Every pull request is checked by CI: all charts are rendered and validated with 
 bootstrap/
   kind-config.yaml        kind cluster, NodePorts 30080/30443 mapped to host 80/443
   argocd/                 pinned ArgoCD install (kustomize) + argocd-cm settings + resources + HTTP behind Traefik
-  projects.yaml           ArgoCD AppProjects: default locked, bootstrap, platform, ingress, argocd-secrets
+  projects.yaml           ArgoCD AppProjects: default locked, bootstrap, platform, ingress, argocd-secrets, tenant-onboarding, tenants
   platform-appset.yaml    one platform-<env> app of apps per registered cluster
   root-app.yaml           the only Application applied by hand: syncs the two files above
 platform/                 the app of apps as a Helm chart

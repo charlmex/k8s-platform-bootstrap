@@ -95,8 +95,6 @@ spec:
     - {server: '*', namespace: cert-manager}
     - {server: '*', namespace: cnpg-system}
     - {server: '*', namespace: argo-rollouts}
-    # tenant onboarding (base/tenants)
-    - {server: '*', namespace: demo}
     # kube-prometheus-stack creates Services in kube-system to scrape CoreDNS
     # and the kubelet.
     - {server: '*', namespace: kube-system}
@@ -167,6 +165,27 @@ spec:
     - {server: https://kubernetes.default.svc, namespace: argocd}
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
+    - {group: external-secrets.io, kind: ExternalSecret}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: tenant-onboarding
+  namespace: argocd
+spec:
+  description: A team's namespace, quota and the secrets it may use (base/tenants). Owned by the platform team.
+  sourceRepos:
+    - https://github.com/charlmex/k8s-platform-bootstrap.git
+  # The tenants' namespaces, as in the tenants project below.
+  destinations:
+    - {server: '*', namespace: demo}
+  clusterResourceWhitelist:
+    - {group: "", kind: Namespace}
+  # Exactly what onboarding is: the limits the platform project may not set
+  # (its namespaceResourceBlacklist), and the team's ExternalSecrets.
+  namespaceResourceWhitelist:
+    - {group: "", kind: ResourceQuota}
+    - {group: "", kind: LimitRange}
     - {group: external-secrets.io, kind: ExternalSecret}
 ---
 apiVersion: argoproj.io/v1alpha1

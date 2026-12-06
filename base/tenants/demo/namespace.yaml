@@ -1,5 +1,6 @@
 # Onboarding of the "demo" team, owned by the platform team: the namespace and
-# its limits, and the secrets the team may use. The team's own manifests
+# its limits, and the secrets the team may use. Synced through the
+# tenant-onboarding AppProject. The team's own manifests
 # (apps/demo-app/deploy) sync through the tenants AppProject, which can't
 # create anything in this file. A new team is a copy of this directory plus
 # one component in platform/values.yaml.
