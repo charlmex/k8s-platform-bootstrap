@@ -97,12 +97,15 @@ grafana:
       secretKeyRef:
         name: grafana-oidc
         key: client-secret
+  # Grafana 12's built-in API server and search index need more than the old
+  # 256Mi: at that limit it slows to 60-second requests and failing readiness
+  # ("no available server" from Traefik) under a handful of dashboards.
   resources:
     requests:
-      cpu: 50m
-      memory: 128Mi
-    limits:
+      cpu: 100m
       memory: 256Mi
+    limits:
+      memory: 512Mi
   # Logs next to metrics: Loki (values/loki.yaml) in the logging namespace.
   # On a lite cluster Loki isn't deployed and this datasource just shows as
   # unreachable.
