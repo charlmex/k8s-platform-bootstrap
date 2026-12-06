@@ -54,7 +54,7 @@ jobs:
           push: true
           tags: ghcr.io/charlmex/demo-app:${{ github.ref_name }}
 
-      - uses: sigstore/cosign-installer@v4
+      - uses: sigstore/cosign-installer@v4.1.3
 
       # Sign the digest, never a tag: a tag can be moved, a digest can't.
       - run: cosign sign --yes "ghcr.io/charlmex/demo-app@${{ steps.build.outputs.digest }}"
