@@ -16,6 +16,11 @@ components:
     enabled: false
   seaweedfs-bucket:
     enabled: false
+  # The example tenant backs up to the dev SeaweedFS.
+  tenant-demo:
+    enabled: false
+  demo-app:
+    enabled: false
   secrets:
     path: base/secrets/stores/aws
   ingress-routes:

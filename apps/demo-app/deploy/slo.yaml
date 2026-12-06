@@ -1,0 +1,75 @@
+# Availability SLO: 99% of requests succeed (not 5xx), over 30 days. That
+# leaves an error budget of 1%. The alerts fire on how fast the budget burns
+# (multi-window burn rates, from Google's SRE workbook): fast enough to page
+# (2% of the month's budget in an hour), or steadily enough to need a ticket
+# (5% in six hours).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: demo-app-slo
+  namespace: demo
+spec:
+  groups:
+    - name: demo-app-slo.rules
+      rules:
+        - record: demo_app:error_ratio:rate5m
+          expr: |
+            sum(rate(http_requests_total{namespace="demo", job="demo-app", code=~"5.."}[5m]))
+            / sum(rate(http_requests_total{namespace="demo", job="demo-app"}[5m]))
+        - record: demo_app:error_ratio:rate30m
+          expr: |
+            sum(rate(http_requests_total{namespace="demo", job="demo-app", code=~"5.."}[30m]))
+            / sum(rate(http_requests_total{namespace="demo", job="demo-app"}[30m]))
+        - record: demo_app:error_ratio:rate1h
+          expr: |
+            sum(rate(http_requests_total{namespace="demo", job="demo-app", code=~"5.."}[1h]))
+            / sum(rate(http_requests_total{namespace="demo", job="demo-app"}[1h]))
+        - record: demo_app:error_ratio:rate6h
+          expr: |
+            sum(rate(http_requests_total{namespace="demo", job="demo-app", code=~"5.."}[6h]))
+            / sum(rate(http_requests_total{namespace="demo", job="demo-app"}[6h]))
+    - name: demo-app-slo.alerts
+      rules:
+        - alert: DemoAppErrorBudgetBurnFast
+          expr: |
+            demo_app:error_ratio:rate1h > (14.4 * 0.01)
+            and demo_app:error_ratio:rate5m > (14.4 * 0.01)
+          for: 2m
+          labels:
+            severity: critical
+            team: demo
+          annotations:
+            summary: demo-app is burning its error budget fast
+            description: >-
+              {{ $value | humanizePercentage }} of requests failed over the
+              last hour (SLO: 99% succeed). At this rate the month's budget is
+              gone in about two days.
+        - alert: DemoAppErrorBudgetBurnSlow
+          expr: |
+            demo_app:error_ratio:rate6h > (6 * 0.01)
+            and demo_app:error_ratio:rate30m > (6 * 0.01)
+          for: 15m
+          labels:
+            severity: warning
+            team: demo
+          annotations:
+            summary: demo-app is steadily burning its error budget
+            description: >-
+              {{ $value | humanizePercentage }} of requests failed over the
+              last six hours (SLO: 99% succeed).
+        - alert: DemoAppDown
+          expr: absent(up{namespace="demo", job="demo-app"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+            team: demo
+          annotations:
+            summary: No demo-app pod is up
+        - alert: DemoDatabaseDown
+          expr: absent(cnpg_collector_up{namespace="demo"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+            team: demo
+          annotations:
+            summary: The demo-db Postgres cluster isn't answering

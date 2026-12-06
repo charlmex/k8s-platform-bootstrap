@@ -1,4 +1,4 @@
-# Creates Velero's bucket in SeaweedFS (dev only; staging and prod back up to
+# Creates the buckets in SeaweedFS (Velero's, and the Postgres backups') (dev only; staging and prod back up to
 # the cloud's object storage).
 #
 # The seaweedfs chart can do this itself, but as a Helm post-install hook,
@@ -62,13 +62,16 @@ spec:
                 [ "$i" = 120 ] && { echo "SeaweedFS not reachable yet"; exit 1; }
                 sleep 5
               done
-              if printf '%s\n' "$buckets" | awk '$1 == "velero" {found=1} END {exit !found}'; then
-                echo "Bucket velero already exists"
-              else
-                echo s3.bucket.create --name velero | weed shell
-                echo s3.bucket.list | weed shell | awk '$1 == "velero" {found=1} END {exit !found}'
-                echo "Created bucket velero"
-              fi
+              # velero: Velero's backups. postgres: CloudNativePG backups and WAL.
+              for b in velero postgres; do
+                if printf '%s\n' "$buckets" | awk -v b="$b" '$1 == b {found=1} END {exit !found}'; then
+                  echo "Bucket $b already exists"
+                else
+                  echo "s3.bucket.create --name $b" | weed shell
+                  echo s3.bucket.list | weed shell | awk -v b="$b" '$1 == b {found=1} END {exit !found}'
+                  echo "Created bucket $b"
+                fi
+              done
           resources:
             requests:
               cpu: 10m

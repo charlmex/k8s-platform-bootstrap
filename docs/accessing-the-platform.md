@@ -27,6 +27,7 @@ Both are generated per cluster by `kind-up.sh` and never committed.
 | SeaweedFS filer (backup files) | http://seaweedfs.localhost | Keycloak (oauth2-proxy) | doesn't run (cloud object storage) |
 | SeaweedFS S3 API | http://s3.localhost | signed requests only | doesn't run |
 | Keycloak admin console | http://keycloak.localhost/admin | Keycloak bootstrap admin, below | `https://keycloak.<env-domain>/admin` |
+| demo-app (example tenant API) | http://demo.localhost | none, it's the team's public API ([tenants.md](tenants.md)) | not deployed |
 
 **How the UIs without a login get one.** Prometheus, Alertmanager, the Traefik dashboard and the SeaweedFS filer have no authentication of their own. Their routes use the `sso` Traefik middleware, a ForwardAuth to oauth2-proxy: a request with a valid session goes through, and one without is redirected to Keycloak. Members of `platform-admins` and `developers` get in. The S3 API stays outside SSO, because Velero signs its requests with keys.
 

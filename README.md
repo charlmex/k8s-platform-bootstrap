@@ -21,13 +21,14 @@ What gets deployed to every environment:
 | CloudNativePG | Postgres operator: a team gets a database from a `Cluster` resource | `cloudnative-pg/cloudnative-pg` 0.29.2 |
 | Barman Cloud plugin | Postgres backups and WAL archiving to object storage, point-in-time recovery | `cloudnative-pg/plugin-barman-cloud` 0.9.0 |
 | Argo Rollouts | Canary and blue-green rollouts, promoted or rolled back by metrics | `argoproj/argo-helm/argo-rollouts` 2.43.12 |
+| Example tenant | `demo-app` (Go API) on its own Postgres with backups, shipped as a canary, with an SLO, alerts and a dashboard ([docs/tenants.md](docs/tenants.md)) | `apps/demo-app` in this repo |
 | Trivy Operator | Continuous vulnerability and config scanning | `aquasecurity/trivy-operator` 0.38.1 |
 | Kyverno policies | 6 validating policies + image signature verification (see below) | manifests in this repo |
 | IngressRoutes | dev: `grafana.localhost`, `prometheus.localhost`; staging/prod: Grafana on its own domain over HTTPS | manifests + kustomize overlays in this repo |
 
 Falco, Vault and Longhorn are in the component list in `platform/values.yaml` but disabled, because each needs something a laptop kind cluster does not have (see the comment on each). An environment turns one on with `enabled: true` in its `platform/envs/<env>.yaml`.
 
-Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets), real Keycloak logins to every UI with the right roles, and a Velero backup-delete-restore drill before the check goes green.
+Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets), real Keycloak logins to every UI with the right roles, the example tenant end to end (signed image, Postgres backup, canary analysis catching a failing pod), and a Velero backup-delete-restore drill before the check goes green.
 
 ## Repository layout
 
@@ -46,6 +47,8 @@ values/
   <env>/<chart>.yaml      per-environment values (optional)
 base/
   identity/                           Keycloak realm as code + ArgoCD's OIDC secret
+  tenants/<team>/                     a team's onboarding: namespace, quota, the secrets it may use
+  backup/                             the SeaweedFS buckets for Velero and Postgres
   networking/traefik-ingressroutes/   dev IngressRoutes for every UI (*.localhost) + SSO middleware
   networking/ingressroute-overlays/   staging and prod: own domain, HTTPS, only ArgoCD and Grafana
   observability/                      platform alert rules + ServiceMonitors for ArgoCD and Kyverno
@@ -55,10 +58,12 @@ base/
 docs/
   accessing-the-platform.md  every UI, login and CLI, dev and staging/prod
   local-walkthrough.md    step-by-step local run, verification and troubleshooting
+  tenants.md              how a team runs an app: onboarding, Postgres, canary releases, SLO, recovery
   signing-images.md       how CI signs images so verify-image-signatures admits them
   backup-and-restore.md   what Velero protects, the restore drill, full cluster loss
 apps/
   demo-app/               example tenant workload: Go notes API on Postgres, released and signed by .github/workflows/demo-app.yaml
+    deploy/               its manifests: Postgres cluster + backups, Rollout + analysis, SLO rules, dashboard
 scripts/
   kind-up.sh              create cluster, install ArgoCD, register it as dev, apply root
   wait-for-apps.sh        block until every Application is Synced + Healthy

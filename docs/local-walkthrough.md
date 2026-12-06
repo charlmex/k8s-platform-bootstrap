@@ -132,13 +132,14 @@ The child apps are ordered with sync waves:
 | -1 | `dev-traefik`, `dev-kyverno`, `dev-secrets`, `dev-sso-realm` | CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of; the Secrets and the Keycloak realm Keycloak starts from |
 | 0 | `dev-kube-prometheus-stack`, `dev-seaweedfs`, `dev-keycloak`, `dev-argocd-sso` | The `ServiceMonitor` and `PrometheusRule` CRDs; Keycloak and ArgoCD's OIDC secret |
 | 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts`, `dev-velero`, `dev-seaweedfs-bucket`, `dev-oauth2-proxy`, `dev-cert-manager`, `dev-cloudnative-pg`, `dev-argo-rollouts` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy); oauth2-proxy needs Keycloak up, the bucket Job needs SeaweedFS up |
-| 2 | `dev-alloy`, `dev-plugin-barman-cloud` | Alloy ships logs to Loki, so it starts once Loki is Healthy; the backup plugin needs cert-manager and the CloudNativePG operator |
+| 2 | `dev-alloy`, `dev-plugin-barman-cloud`, `dev-tenant-demo` | Alloy ships logs to Loki, so it starts once Loki is Healthy; the backup plugin needs cert-manager and the CloudNativePG operator; the demo team's namespace and secrets |
+| 3 | `dev-demo-app` | The example tenant: needs its namespace, the Postgres operator and plugin, Argo Rollouts and the ServiceMonitor CRD ([tenants.md](tenants.md)) |
 
 You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Kyverno pods are a few minutes older than the monitoring pods, then Trivy and Loki appear, and Alloy last.
 
 The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
 
-**Expected:** 24 Applications `Synced  Healthy`: `root`, `platform-dev` and the 22 `dev-*` components (12 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS, its bucket Job, Velero, cert-manager, CloudNativePG, its backup plugin and Argo Rollouts).
+**Expected:** 26 Applications `Synced  Healthy`: `root`, `platform-dev` and the 24 `dev-*` components (12 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS, its bucket Job, Velero, cert-manager, CloudNativePG, its backup plugin, Argo Rollouts and the demo tenant).
 
 ## 3. Check the UIs
 

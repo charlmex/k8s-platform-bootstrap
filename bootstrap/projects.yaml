@@ -95,6 +95,8 @@ spec:
     - {server: '*', namespace: cert-manager}
     - {server: '*', namespace: cnpg-system}
     - {server: '*', namespace: argo-rollouts}
+    # tenant onboarding (base/tenants)
+    - {server: '*', namespace: demo}
     # kube-prometheus-stack creates Services in kube-system to scrape CoreDNS
     # and the kubelet.
     - {server: '*', namespace: kube-system}
@@ -166,3 +168,45 @@ spec:
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
     - {group: external-secrets.io, kind: ExternalSecret}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: tenants
+  namespace: argocd
+spec:
+  description: Teams' own workloads. Workload kinds only, in the team's namespace.
+  sourceRepos:
+    - https://github.com/charlmex/k8s-platform-bootstrap.git
+  # One namespace per team. A new team adds its namespace here (and its
+  # onboarding in base/tenants).
+  destinations:
+    - {server: '*', namespace: demo}
+  # Nothing cluster-scoped, and only these kinds in the namespace. Not
+  # Namespaces, quotas, RBAC or ExternalSecrets: those come with the team's
+  # onboarding, from the platform team.
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: "", kind: Service}
+    - {group: "", kind: ConfigMap}
+    - {group: argoproj.io, kind: Rollout}
+    - {group: argoproj.io, kind: AnalysisTemplate}
+    - {group: postgresql.cnpg.io, kind: Cluster}
+    - {group: postgresql.cnpg.io, kind: ScheduledBackup}
+    - {group: postgresql.cnpg.io, kind: Backup}
+    - {group: barmancloud.cnpg.io, kind: ObjectStore}
+    - {group: monitoring.coreos.com, kind: ServiceMonitor}
+    - {group: monitoring.coreos.com, kind: PodMonitor}
+    - {group: monitoring.coreos.com, kind: PrometheusRule}
+    - {group: traefik.io, kind: IngressRoute}
+  # The Keycloak group "developers" can see and sync the team's apps in
+  # ArgoCD, and nothing of the platform (argocd-rbac-cm gives them read-only
+  # everywhere else).
+  roles:
+    - name: developers
+      description: The team's developers
+      groups: [developers]
+      policies:
+        - p, proj:tenants:developers, applications, get, tenants/*, allow
+        - p, proj:tenants:developers, applications, sync, tenants/*, allow
+        - p, proj:tenants:developers, applications, action/argoproj.io/Rollout/*, tenants/*, allow

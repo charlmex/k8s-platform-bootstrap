@@ -57,6 +57,17 @@
     },
     {
       "customType": "regex",
+      "description": "Tenant images in apps/*/deploy: a new signed release becomes a PR, which ships as a canary",
+      "managerFilePatterns": [
+        "/^apps/[^/]+/deploy/.+\\.yaml$/"
+      ],
+      "matchStrings": [
+        "image: (?<depName>ghcr\\.io/charlmex/[^:\\s]+):(?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "The SeaweedFS image in the bucket Job (base/backup)",
       "managerFilePatterns": [
         "/^base/backup/.+\\.yaml$/"

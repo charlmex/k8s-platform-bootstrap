@@ -180,6 +180,89 @@ jobs:
           argocd app list
           argocd app get platform-dev --show-operation | head -20
 
+      - name: Tenant workload (demo-app)
+        # The example tenant end to end: signed image admitted, API on its
+        # Postgres, WAL archiving and a base backup in SeaweedFS, and the
+        # canary analysis telling a healthy version from a failing one.
+        run: |
+          set -x
+          # Kyverno verified the signature and pinned the image to its digest.
+          kubectl -n demo get pods -l app.kubernetes.io/name=demo-app \
+            -o jsonpath='{.items[*].spec.containers[0].image}' | grep -q '@sha256:'
+
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors http://demo.localhost/ | jq -e '.app == "demo-app"'
+          curl -fsS http://demo.localhost/api/notes -d '{"text":"from CI"}' | jq -e '.id > 0'
+          curl -fsS http://demo.localhost/api/notes | jq -e 'map(.text) | index("from CI") != null'
+
+          # WAL archiving to SeaweedFS works, and the first base backup completed.
+          phase=""
+          for i in $(seq 1 36); do
+            phase=$(kubectl -n demo get backup -o jsonpath='{.items[0].status.phase}' 2>/dev/null || true)
+            [ "$phase" = completed ] || [ "$phase" = failed ] && break
+            sleep 10
+          done
+          kubectl -n demo get backup -o wide
+          kubectl -n demo get cluster demo-db -o jsonpath='{.status.conditions}' | jq .
+          test "$phase" = completed
+          kubectl -n demo get cluster demo-db \
+            -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].status}' | grep -qx True
+
+          # Canary analysis. A pod like a bad release: the same signed image
+          # with ERROR_RATE=1 and a template hash of its own, behind the same
+          # Service, so it gets a share of real traffic.
+          kubectl apply -f - <<'POD'
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: bad-canary
+            namespace: demo
+            labels:
+              app.kubernetes.io/name: demo-app
+              rollouts-pod-template-hash: ci-bad
+          spec:
+            securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+            containers:
+              - name: demo-app
+                image: ghcr.io/charlmex/demo-app:0.1.0
+                ports: [{name: http, containerPort: 8080}]
+                env:
+                  - {name: ERROR_RATE, value: "1"}
+                  - name: DATABASE_URL
+                    valueFrom: {secretKeyRef: {name: demo-db-app, key: uri}}
+                readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 5}
+                resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+                securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          POD
+          kubectl -n demo wait pod/bad-canary --for=condition=Ready --timeout=120s
+          # Traffic for about four minutes, while the analysis runs.
+          (for i in $(seq 1 1200); do curl -s -o /dev/null http://demo.localhost/; sleep 0.2; done) &
+          sleep 45
+
+          # Two AnalysisRuns from the Rollout's own template: one for the
+          # stable pods, one for the bad pod.
+          stable=$(kubectl -n demo get rollout demo-app -o jsonpath='{.status.stableRS}')
+          run() {
+            kubectl -n demo get analysistemplate error-rate -o json |
+              jq --arg n "$1" --arg h "$2" '{apiVersion: "argoproj.io/v1alpha1", kind: "AnalysisRun",
+                metadata: {name: $n, namespace: "demo"},
+                spec: {metrics: .spec.metrics, args: [{name: "canary-hash", value: $h}]}}' |
+              kubectl apply -f -
+          }
+          run ci-stable "$stable"
+          run ci-bad ci-bad
+          result() { kubectl -n demo get analysisrun "$1" -o jsonpath='{.status.phase}'; }
+          for i in $(seq 1 30); do
+            case "$(result ci-stable)/$(result ci-bad)" in
+              Successful/Failed) break ;;
+            esac
+            sleep 10
+          done
+          kubectl -n demo get analysisrun -o wide
+          kubectl -n demo get analysisrun ci-bad -o jsonpath='{.status.metricResults}' | jq .
+          test "$(result ci-stable)" = Successful
+          test "$(result ci-bad)" = Failed
+          kubectl -n demo delete pod/bad-canary analysisrun/ci-stable analysisrun/ci-bad --wait=false || true
+
       - name: Backup and restore drill
         # The point of a backup is the restore. Back up a namespace through
         # Velero to SeaweedFS with the velero CLI, delete it, restore it, and
@@ -232,4 +315,6 @@ jobs:
           kubectl get pods -A || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -50 || true
           kubectl -n backup get bsl,backups,restores -o wide || true
+          kubectl -n demo get pods,rollout,analysisrun,cluster,backup -o wide || true
+          kubectl -n demo describe pods || true
           kubectl -n backup logs deploy/velero -c velero --tail=100 || true

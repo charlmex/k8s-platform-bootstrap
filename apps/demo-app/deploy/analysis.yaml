@@ -1,0 +1,32 @@
+# Canary analysis: the share of the canary pod's requests that failed (5xx),
+# measured four times 30 seconds apart. One measurement over 5% aborts the
+# rollout and scales the canary away; the stable version keeps serving.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: error-rate
+  namespace: demo
+spec:
+  args:
+    - name: canary-hash
+  metrics:
+    - name: error-rate
+      interval: 30s
+      count: 4
+      failureLimit: 0
+      successCondition: result[0] <= 0.05
+      provider:
+        prometheus:
+          address: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
+          # No traffic at all counts as no errors (or vector(0)), so a quiet
+          # cluster doesn't block every rollout.
+          query: |
+            (
+              sum(rate(http_requests_total{namespace="demo", rollouts_pod_template_hash="{{args.canary-hash}}", code=~"5.."}[1m]))
+              or vector(0)
+            )
+            /
+            (
+              sum(rate(http_requests_total{namespace="demo", rollouts_pod_template_hash="{{args.canary-hash}}"}[1m])) > 0
+            )
+            or vector(0)
