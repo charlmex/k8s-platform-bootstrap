@@ -1,23 +1,28 @@
-# Creates the buckets in SeaweedFS (Velero's, and the Postgres backups') (dev only; staging and prod back up to
-# the cloud's object storage).
+# Creates the buckets in SeaweedFS: Velero's, and the Postgres backups' (dev
+# only; staging and prod back up to the cloud's object storage).
 #
 # The seaweedfs chart can do this itself, but as a Helm post-install hook,
 # which ArgoCD runs only at the end of a sync that succeeded. On a slow first
 # boot the SeaweedFS pod can sit waiting long enough for that sync to fail, and
 # the bucket is then never created: Velero's backup location stays
-# Unavailable with NoSuchBucket. As a plain Job it keeps retrying until
-# SeaweedFS answers, whenever that is. Creating the bucket is idempotent.
+# Unavailable with NoSuchBucket. This Job keeps retrying until SeaweedFS
+# answers, whenever that is. Creating a bucket is idempotent.
+#
+# It is an ArgoCD Sync hook rather than a plain resource: a Job's pod template
+# is immutable, so a plain Job could never be updated on a running cluster
+# (adding a bucket failed the diff with "field is immutable"). A hook is
+# deleted and run again on every sync of this app, i.e. whenever this file
+# changes.
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: seaweedfs-velero-bucket
   namespace: backup
   annotations:
-    # A Job's pod template can't be changed in place (e.g. an image bump).
-    argocd.argoproj.io/sync-options: Replace=true
-    # No TTL: ArgoCD would recreate a Job the TTL deleted, and re-run it on
-    # every sync after that.
-    ignore-check.kube-linter.io/job-ttl-seconds-after-finished: "ArgoCD-managed Job"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    # Kept after it finishes, for its logs; the next sync replaces it.
+    ignore-check.kube-linter.io/job-ttl-seconds-after-finished: "ArgoCD hook, replaced on the next sync"
 spec:
   # Pod retries back off up to 6 minutes apart: this covers a couple of hours.
   backoffLimit: 20
