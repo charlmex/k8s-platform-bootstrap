@@ -1,10 +1,64 @@
 # k8s-platform-bootstrap
 
 [![validate](https://github.com/charlmex/k8s-platform-bootstrap/actions/workflows/validate.yaml/badge.svg)](https://github.com/charlmex/k8s-platform-bootstrap/actions/workflows/validate.yaml)
+[![demo-app](https://github.com/charlmex/k8s-platform-bootstrap/actions/workflows/demo-app.yaml/badge.svg)](https://github.com/charlmex/k8s-platform-bootstrap/actions/workflows/demo-app.yaml)
 
-A GitOps bootstrap for a Kubernetes platform: one command brings up a kind cluster, installs ArgoCD, and ArgoCD then builds the rest of the platform from this repo. The same definitions deploy to dev, staging and prod clusters through one ApplicationSet; locally only dev runs, and CI renders and validates all three.
+**A production-shaped Kubernetes platform you can run on a laptop.** GitOps, single sign-on, admission policy, secrets, observability, backups and an example tenant app, all deployed by ArgoCD from this repo and tested end to end on every pull request.
 
-What gets deployed to every environment:
+One command brings up a kind cluster and installs ArgoCD, and ArgoCD then builds the rest of the platform from this repo. The same definitions deploy to dev, staging and prod clusters through one ApplicationSet; locally only dev runs, and CI renders and validates all three.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  pr([Pull request]) --> ci["CI: render and validate dev, staging, prod<br/>deploy dev to kind, SSO logins,<br/>tenant canary, backup-restore drill"]
+  pr -->|merge| repo[(This repo)]
+  repo -->|root app| argocd[ArgoCD]
+  argocd --> appset[platform ApplicationSet]
+  appset -->|env=dev| dev["dev<br/>(kind locally)"]
+  appset -->|env=staging| staging[staging cluster]
+  appset -->|env=prod, pinned revision| prod[prod cluster]
+
+  subgraph each["Every cluster gets"]
+    direction TB
+    edge["Traefik ingress<br/>Keycloak SSO + oauth2-proxy"]
+    sec["Kyverno policies + image signatures<br/>Trivy, External Secrets"]
+    obs["Prometheus, Alertmanager, Grafana<br/>Loki + Alloy"]
+    data["CloudNativePG + Barman backups<br/>Velero, Argo Rollouts"]
+  end
+
+  dev -.- each
+  staging -.- each
+  prod -.- each
+```
+
+## What this demonstrates
+
+| Area | What's in this repo | The reasoning (handbook) |
+|---|---|---|
+| GitOps | Root app, app of apps and one ApplicationSet that deploys every registered cluster | [ADR-0001 App-of-Apps](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0001-argocd-app-of-apps.md), [ADR-0007 Environments as clusters](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0007-environments-as-clusters-with-one-applicationset.md) |
+| Identity | One Keycloak realm as code, OIDC for ArgoCD and Grafana, oauth2-proxy for the rest | [ADR-0002 Keycloak realm design](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0002-keycloak-realm-design.md) |
+| Multi-tenancy | Locked-down AppProjects, a tenant onboarding folder per team | [ADR-0003 Tenant isolation](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0003-tenant-isolation-with-argocd-appprojects.md), [docs/tenants.md](docs/tenants.md) |
+| Secrets | Every secret declared as an ExternalSecret, none stored in git | [ADR-0004 External Secrets](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0004-secrets-with-external-secrets-operator.md) |
+| Supply chain | Kyverno admits our images only if CI signed them (cosign keyless) | [ADR-0005 Keyless signature verification](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0005-keyless-image-signature-verification.md) |
+| Recovery | Velero nightly backups with a restore drill in CI, Postgres PITR | [ADR-0006 Velero and a restore drill](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0006-backups-with-velero-and-a-restore-drill.md) |
+| Testing | The whole platform deployed to kind on every PR | [Lesson: deploy the whole platform in CI](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/lessons-learned/deploy-the-whole-platform-in-ci.md) |
+
+Problems hit while building it are written up in the handbook's [troubleshooting section](https://github.com/charlmex/platform-engineering-handbook/tree/main/docs/troubleshooting).
+
+## Quickstart
+
+Needs Docker, kind, kubectl and about 7 GB of free memory (5 GB with `PROFILE=lite`). Details in [Run it locally](#run-it-locally).
+
+```bash
+scripts/kind-up.sh        # kind cluster + ArgoCD, which then syncs the platform
+scripts/wait-for-apps.sh  # until every app is Synced + Healthy
+# then open http://argocd.localhost and http://grafana.localhost
+```
+
+## What gets deployed
+
+Every environment gets:
 
 | Component | What it does | Chart (pinned) |
 |---|---|---|
