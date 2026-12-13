@@ -13,9 +13,11 @@ spec:
     spec:
       containers:
         - name: argocd-application-controller
+          # 1.5 Gi: the controller caches every resource type in the cluster,
+          # and the Rancher add-on brings about a hundred more CRDs.
           resources:
             requests: {cpu: 100m, memory: 256Mi}
-            limits: {memory: 1Gi}
+            limits: {memory: 1536Mi}
 ---
 apiVersion: apps/v1
 kind: Deployment

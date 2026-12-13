@@ -1,6 +1,24 @@
-# http://rancher.localhost. Rancher serves plain HTTP on port 80 behind
-# Traefik (tls: external in values/rancher.yaml); TLS, where there is any,
-# ends at Traefik. Rancher has its own login (Keycloak), so no sso middleware.
+# http://rancher.localhost. TLS, where there is any, ends at Traefik
+# (tls: external in values/rancher.yaml). Rancher has its own login
+# (Keycloak), so no sso middleware.
+#
+# Rancher refuses plain HTTP: anything but /healthz and /ping is redirected to
+# https:// (POSTs get "Use HTTPS"), unless the proxy in front says the client
+# used HTTPS with X-Forwarded-Proto. That is the contract for tls: external,
+# where a load balancer ends TLS. On kind there is no TLS anywhere, like every
+# other *.localhost UI, so the route says it for the browser. Browsers treat
+# http://*.localhost as a secure context, so Rancher's Secure cookies still
+# work. With a real domain the route is on websecure and the header is true.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: forwarded-https
+  namespace: cattle-system
+spec:
+  headers:
+    customRequestHeaders:
+      X-Forwarded-Proto: https
+---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -12,6 +30,8 @@ spec:
   routes:
     - match: Host(`rancher.localhost`)
       kind: Rule
+      middlewares:
+        - name: forwarded-https
       services:
         - name: rancher
           port: 80

@@ -17,7 +17,7 @@
 #              ExternalSecrets in argocd, nothing else
 #   rancher    Rancher's configuration (Keycloak login, admin binding, route):
 #              this repo -> a short list of management.cattle.io kinds, an
-#              ExternalSecret and an IngressRoute
+#              ExternalSecret, and Rancher's IngressRoute and Middleware
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -202,6 +202,7 @@ spec:
   namespaceResourceWhitelist:
     - {group: external-secrets.io, kind: ExternalSecret}
     - {group: traefik.io, kind: IngressRoute}
+    - {group: traefik.io, kind: Middleware}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
