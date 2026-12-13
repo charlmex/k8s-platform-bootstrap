@@ -23,7 +23,12 @@ spec:
       matchExpressions:
         - key: kubernetes.io/metadata.name
           operator: NotIn
-          values: [kube-system, kube-public, kube-node-lease, local-path-storage, kyverno]
+          values: [kube-system, kube-public, kube-node-lease, local-path-storage, kyverno,
+                   # Rancher's own controllers and the system charts it installs
+                   # itself (add-on, docs/rancher.md), outside ArgoCD and our values
+                   # files. Tenant namespaces created in Rancher Projects are covered.
+                   cattle-system, cattle-fleet-system, cattle-fleet-local-system,
+                   cattle-turtles-system, cattle-capi-system, cattle-provisioning-capi-system]
     # Matching the controllers, not only Pods, means the report names the
     # Deployment or StatefulSet to fix, not just its Pods.
     resourceRules:

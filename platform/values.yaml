@@ -13,6 +13,14 @@ env: dev
 # platform.charlmex.io/profile label.
 profile: full
 
+# Opt-in add-ons: a component with addon: <name> runs only on clusters that
+# turn that add-on on, with a label addons.platform.charlmex.io/<name>=true
+# (the ApplicationSet passes it in). For components that are worth having but
+# too big to run on every laptop and in every CI run. kind-up.sh sets the
+# label from an environment variable, e.g. RANCHER=1.
+addons:
+  rancher: false
+
 # Where the values files and plain manifests come from. Every component reads
 # them at this revision, so promoting an environment to a new release of the
 # platform is a one-line change to revision in envs/<env>.yaml.
@@ -294,6 +302,40 @@ components:
     namespace: monitoring
     path: base/networking/traefik-ingressroutes
     syncOptions: [SkipDryRunOnMissingResource=true]
+
+  # Cluster management (add-on: RANCHER=1 scripts/kind-up.sh). Rancher runs
+  # once, on the hub next to ArgoCD; other clusters are imported into it as
+  # downstream clusters. Teams log in with Keycloak and create namespaces in
+  # their Rancher Project; ArgoCD deploys into them. Why, and what it costs on
+  # kind: docs/rancher.md and ADR-0008 in the platform-engineering-handbook.
+  rancher:
+    # Rancher server, its webhook and Fleet. No cert-manager needed: TLS (where
+    # there is any) ends at Traefik.
+    enabled: true
+    addon: rancher
+    wave: 1
+    namespace: cattle-system
+    chart:
+      # The "latest" channel: a new Rancher minor ships there first and moves
+      # to "stable" weeks later. 2.16 is the first release whose chart accepts
+      # Kubernetes 1.37 (kind's node, bootstrap/kind-config.yaml), so it has
+      # to come from latest for now. Switch to .../server-charts/stable (and
+      # in bootstrap/projects.yaml) once 2.16 is promoted.
+      repoURL: https://releases.rancher.com/server-charts/latest
+      name: rancher
+      version: 2.16.0
+
+  rancher-config:
+    # Rancher's Keycloak login, who is admin, and its route
+    # (base/rancher). Its own AppProject: Rancher's cluster-scoped
+    # management.cattle.io kinds are allow-listed there, not in platform.
+    enabled: true
+    addon: rancher
+    project: rancher
+    wave: 2
+    namespace: cattle-system
+    path: base/rancher
+    syncOptions: [SkipDryRunOnMissingResource=true, ServerSideApply=true]
 
   # Off by default: each needs something a laptop kind cluster does not have.
   falco:

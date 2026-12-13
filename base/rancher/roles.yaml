@@ -1,0 +1,36 @@
+# Who gets what in Rancher, by Keycloak group. Mirrors ArgoCD
+# (bootstrap/argocd/argocd-rbac-cm.yaml) and Grafana:
+#   platform-admins  Rancher admin (global role "admin")
+#   developers       log in, nothing else (global role "user-base"); what a
+#                    team may do comes from its Rancher Project membership
+#                    (project-member: create namespaces in the Project), set
+#                    up by the tenant self-service flow
+#
+# The group's principal is keycloakoidc_group://<name in the groups claim>.
+apiVersion: management.cattle.io/v3
+kind: GlobalRoleBinding
+metadata:
+  name: keycloak-platform-admins
+globalRoleName: admin
+groupPrincipalName: keycloakoidc_group://platform-admins
+---
+# Rancher gives every new user the global role marked newUserDefault. Out of
+# the box that is "user", which may create clusters and cloud credentials: too
+# much for a developer on a shared hub. Make "user-base" (log in, see what
+# you are given) the default instead. Both are built-in roles Rancher owns;
+# only this field is ours (server-side apply), and they must never be pruned.
+apiVersion: management.cattle.io/v3
+kind: GlobalRole
+metadata:
+  name: user
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+newUserDefault: false
+---
+apiVersion: management.cattle.io/v3
+kind: GlobalRole
+metadata:
+  name: user-base
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+newUserDefault: true

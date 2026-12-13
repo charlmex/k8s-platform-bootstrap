@@ -1,0 +1,58 @@
+# Rancher's Keycloak (OIDC) auth provider, as code instead of the "Auth
+# Provider" form in the UI. The same realm and groups as ArgoCD and Grafana:
+# one login, and the groups claim decides what each user may do everywhere.
+#
+# The client secret: Rancher reads it from cattle-global-data/
+# keycloakoidcconfig-clientsecret (key clientsecret), which is where its UI
+# would have saved it. External Secrets fills it from the sso-clients entry of
+# the secret store; Keycloak gets the same value (identity.yaml).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: keycloakoidcconfig-clientsecret
+  namespace: cattle-global-data
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: platform
+  target:
+    name: keycloakoidcconfig-clientsecret
+    creationPolicy: Owner
+  data:
+    - secretKey: clientsecret
+      remoteRef: {key: sso-clients, property: rancher}
+---
+apiVersion: management.cattle.io/v3
+kind: AuthConfig
+metadata:
+  # Rancher creates it, disabled, on first start. Never prune it: Rancher
+  # would only recreate it, and a deleted AuthConfig logs everyone out.
+  name: keycloakoidc
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+type: keyCloakOIDCConfig
+enabled: true
+# Only the platform's groups may log in. "unrestricted" would let in anyone
+# with an account in the realm.
+accessMode: restricted
+allowedPrincipalIds:
+  - keycloakoidc_group://platform-admins
+  - keycloakoidc_group://developers
+clientId: rancher
+clientSecret: cattle-global-data:keycloakoidcconfig-clientsecret
+# Browsers and the Rancher pod both reach Keycloak at this URL (kind-up.sh
+# points keycloak.localhost at Traefik in CoreDNS), as for ArgoCD.
+issuer: http://keycloak.localhost/realms/platform
+authEndpoint: http://keycloak.localhost/realms/platform/protocol/openid-connect/auth
+tokenEndpoint: http://keycloak.localhost/realms/platform/protocol/openid-connect/token
+userInfoEndpoint: http://keycloak.localhost/realms/platform/protocol/openid-connect/userinfo
+jwksUrl: http://keycloak.localhost/realms/platform/protocol/openid-connect/certs
+endSessionEndpoint: http://keycloak.localhost/realms/platform/protocol/openid-connect/logout
+# Where Keycloak sends the browser back to (a redirect URI of the client).
+rancherUrl: http://rancher.localhost/verify-auth
+scope: openid profile email
+# Groups come from the token's groups claim (short names, the realm's
+# group-membership mapper with full.path false), not from searching Keycloak,
+# so the client needs no service account in the realm.
+groupSearchEnabled: false

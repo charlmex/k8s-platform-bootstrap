@@ -2,7 +2,8 @@
 # Render everything ArgoCD would deploy, for every environment, to plain
 # manifests under rendered/<env>/:
 #   applications.yaml   the platform chart with platform/envs/<env>.yaml (what
-#                       platform-<env> creates), with every component enabled
+#                       platform-<env> creates), with every component and
+#                       add-on enabled
 #   <app>.yaml          each of those Applications rendered the way ArgoCD
 #                       would: upstream chart at the pinned version + the
 #                       shared and per-env values files, or a directory of
@@ -31,6 +32,10 @@ for env in $ENVS; do
   enable_all=()
   for c in $(yq '.components | keys | .[]' platform/values.yaml); do
     enable_all+=(--set "components.$c.enabled=true")
+  done
+  # and every opt-in add-on (addons in platform/values.yaml)
+  for a in $(yq '.addons | keys | .[]' platform/values.yaml); do
+    enable_all+=(--set "addons.$a=true")
   done
   helm template "platform-$env" platform \
     --values "platform/envs/$env.yaml" "${enable_all[@]}" > "$dir/applications.yaml"

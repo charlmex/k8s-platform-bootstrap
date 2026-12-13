@@ -7,6 +7,10 @@
 #   staging   argocd cluster add <ctx> --name staging --label platform.charlmex.io/env=staging
 #   prod      argocd cluster add <ctx> --name prod --label platform.charlmex.io/env=prod
 #
+# Optional labels: platform.charlmex.io/profile=lite (skip heavy components),
+# addons.platform.charlmex.io/rancher=true (run Rancher there, see
+# platform/values.yaml).
+#
 # Clusters are registered (that needs credentials, which never go in git);
 # what runs on them is declared here.
 apiVersion: argoproj.io/v1alpha1
@@ -49,6 +53,10 @@ spec:
             # full unless the cluster is labelled platform.charlmex.io/profile=lite
             - name: profile
               value: '{{ index .metadata.labels "platform.charlmex.io/profile" | default "full" }}'
+            # Opt-in add-ons (addons in platform/values.yaml), off unless the
+            # cluster is labelled addons.platform.charlmex.io/<name>=true
+            - name: addons.rancher
+              value: '{{ index .metadata.labels "addons.platform.charlmex.io/rancher" | default "false" }}'
       destination:
         # The generated Applications live in this ArgoCD's namespace; each one
         # deploys to the cluster set in cluster.server above.

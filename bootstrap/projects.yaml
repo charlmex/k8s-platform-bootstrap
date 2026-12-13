@@ -15,6 +15,9 @@
 #              to (argocd included, which platform may not touch)
 #   argocd-secrets  ArgoCD's own secrets (its OIDC client secret): this repo ->
 #              ExternalSecrets in argocd, nothing else
+#   rancher    Rancher's configuration (Keycloak login, admin binding, route):
+#              this repo -> a short list of management.cattle.io kinds, an
+#              ExternalSecret and an IngressRoute
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -76,6 +79,8 @@ spec:
     - https://charts.jetstack.io
     - https://cloudnative-pg.github.io/charts
     - https://argoproj.github.io/argo-helm
+    # add-on (addons.platform.charlmex.io/rancher=true)
+    - https://releases.rancher.com/server-charts/latest
     # disabled by default
     - https://falcosecurity.github.io/charts
     - https://helm.releases.hashicorp.com
@@ -95,6 +100,9 @@ spec:
     - {server: '*', namespace: cert-manager}
     - {server: '*', namespace: cnpg-system}
     - {server: '*', namespace: argo-rollouts}
+    # Rancher (add-on). Only its own namespace: Rancher creates the rest of
+    # what it runs (Fleet, its webhook) itself, outside ArgoCD.
+    - {server: '*', namespace: cattle-system}
     # kube-prometheus-stack creates Services in kube-system to scrape CoreDNS
     # and the kubelet.
     - {server: '*', namespace: kube-system}
@@ -117,6 +125,8 @@ spec:
     - {group: policies.kyverno.io, kind: ImageValidatingPolicy}
     - {group: external-secrets.io, kind: ClusterSecretStore}
     - {group: aquasecurity.github.io, kind: ClusterComplianceReport}
+    # Rancher's chart: a PriorityClass (listed below for Longhorn) and
+    # ClusterRoles/Bindings, both already allowed.
     # Longhorn (disabled by default)
     - {group: storage.k8s.io, kind: StorageClass}
     - {group: storage.k8s.io, kind: CSIDriver}
@@ -166,6 +176,32 @@ spec:
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
     - {group: external-secrets.io, kind: ExternalSecret}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: rancher
+  namespace: argocd
+spec:
+  description: Rancher's configuration (base/rancher). Auth, global roles, its route.
+  sourceRepos:
+    - https://github.com/charlmex/k8s-platform-bootstrap.git
+  # Rancher runs only on the hub, next to ArgoCD.
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: cattle-system}
+    # Rancher keeps auth provider secrets here (it creates the namespace).
+    - {server: https://kubernetes.default.svc, namespace: cattle-global-data}
+  # Who may log in and who is admin is cluster-scoped in Rancher. Only these
+  # kinds, so this project cannot create Clusters, Projects or arbitrary
+  # RoleTemplates: Projects and their members come from the tenant
+  # self-service flow, not from here.
+  clusterResourceWhitelist:
+    - {group: management.cattle.io, kind: AuthConfig}
+    - {group: management.cattle.io, kind: GlobalRole}
+    - {group: management.cattle.io, kind: GlobalRoleBinding}
+  namespaceResourceWhitelist:
+    - {group: external-secrets.io, kind: ExternalSecret}
+    - {group: traefik.io, kind: IngressRoute}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
