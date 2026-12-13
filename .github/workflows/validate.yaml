@@ -358,7 +358,9 @@ jobs:
         run: |
           set -x
           kubectl -n argocd get application dev-rancher dev-rancher-config
-          curl -fsS --retry 20 --retry-delay 6 --retry-all-errors http://rancher.localhost/healthz
+          # /healthz answers "ok" with no newline, which would swallow the
+          # ::add-mask:: line below; it has to start a line.
+          curl -fsS --retry 20 --retry-delay 6 --retry-all-errors http://rancher.localhost/healthz; echo
 
           # The Keycloak provider is enabled, from git (base/rancher/auth.yaml).
           providers=$(curl -fsS http://rancher.localhost/v3-public/authProviders)
