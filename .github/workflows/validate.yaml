@@ -318,3 +318,92 @@ jobs:
           kubectl -n demo get pods,rollout,analysisrun,cluster,backup -o wide || true
           kubectl -n demo describe pods || true
           kubectl -n backup logs deploy/velero -c velero --tail=100 || true
+
+  rancher:
+    # The Rancher add-on, in its own job next to e2e instead of inside it: the
+    # full-platform run is already the long one, and Rancher (about 1.5 GB and
+    # several minutes to start) runs only where a cluster opts in. Lite
+    # profile, so this job has only what Rancher needs: Traefik, Keycloak,
+    # External Secrets and the Kyverno policies it must live with.
+    name: kind + Rancher add-on (lite)
+    needs: static
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: helm/kind-action@v1.15.2
+        with:
+          version: v0.33.0
+          config: bootstrap/kind-config.yaml
+          cluster_name: platform
+
+      - name: Install ArgoCD and sync the lite platform with Rancher at this commit
+        env:
+          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          SKIP_CLUSTER: "1"
+          PROFILE: lite
+          RANCHER: "1"
+        run: scripts/kind-up.sh
+
+      - name: Wait for every app to be Synced and Healthy
+        env:
+          TIMEOUT: "1200"
+        run: scripts/wait-for-apps.sh
+
+      - name: Rancher logs in with Keycloak, roles by group
+        # The same login a browser does: Rancher's Keycloak redirect, Keycloak's
+        # login form (scripts/sso-login.py), then the code back to Rancher's
+        # login endpoint, which returns an API token for that user.
+        run: |
+          set -x
+          kubectl -n argocd get application dev-rancher dev-rancher-config
+          # /healthz answers "ok" with no newline, which would swallow the
+          # ::add-mask:: line below; it has to start a line.
+          curl -fsS --retry 20 --retry-delay 6 --retry-all-errors http://rancher.localhost/healthz; echo
+
+          # The Keycloak provider is enabled, from git (base/rancher/auth.yaml).
+          providers=$(curl -fsS http://rancher.localhost/v3-public/authProviders)
+          redirect=$(jq -er '.data[] | select(.id == "keycloakoidc") | .redirectUrl' <<<"$providers")
+
+          secret() { kubectl -n platform-secrets get secret sso-users -o jsonpath="{.data.$1}" | base64 -d; }
+          # $1 user, $2 password. Prints a Rancher API token for that user.
+          rancher_login() {
+            local out final code
+            out=$(SSO_PASSWORD=$2 scripts/sso-login.py "$redirect&scope=openid+profile+email&state=ci" "$1")
+            final=$(jq -r .final_url <<<"$out")
+            [[ $final == http://rancher.localhost/verify-auth?* ]] || { echo "Keycloak did not send $1 back to Rancher: $final"; return 1; }
+            code=$(python3 -c 'import sys, urllib.parse as u; print(u.parse_qs(u.urlsplit(sys.argv[1]).query)["code"][0])' "$final")
+            curl -fsS -X POST -H 'Content-Type: application/json' \
+              -d "{\"code\": \"$code\", \"responseType\": \"json\"}" \
+              'http://rancher.localhost/v3-public/keyCloakOIDCProviders/keycloakoidc?action=login' | jq -er .token
+          }
+          # Tokens go into header files, so the trace never shows them.
+          set +x   # keep the passwords and tokens out of the log
+          for u in platform-admin developer; do
+            token=$(rancher_login "$u" "$(secret "$u")")
+            echo "::add-mask::$token"
+            printf 'Authorization: Bearer %s' "$token" > "$RUNNER_TEMP/$u.header"
+          done
+          set -x
+          api() { curl -fsS -H @"$RUNNER_TEMP/$1.header" "http://rancher.localhost$2"; }
+
+          # platform-admins: Rancher admin, through the group binding.
+          api platform-admin /v3/clusters | jq -e '.data | map(.id) | index("local") != null'
+          # developers: can log in, see no cluster, and got only user-base
+          # (the default from base/rancher/roles.yaml), not "user".
+          api developer /v3/clusters | jq -e '.data | length == 0'
+          dev_user=$(api developer '/v3/users?me=true' | jq -er '.data[0].id')
+          roles=$(kubectl get globalrolebindings.management.cattle.io -o json |
+            jq -c --arg u "$dev_user" '[.items[] | select(.userName == $u) | .globalRoleName] | sort')
+          test "$roles" = '["user-base"]'
+
+      - name: Dump state on failure
+        if: failure()
+        run: |
+          kubectl -n argocd get applications -o wide || true
+          kubectl -n argocd get application dev-rancher dev-rancher-config -o yaml | yq '.status.conditions, .status.operationState' || true
+          kubectl get pods -A || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -50 || true
+          kubectl -n cattle-system logs deploy/rancher --tail=200 || true
+          kubectl get authconfig keycloakoidc -o yaml || true

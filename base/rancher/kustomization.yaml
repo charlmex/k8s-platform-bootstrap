@@ -1,0 +1,16 @@
+# Rancher's configuration, synced by the rancher-config component (wave 2,
+# after Rancher is Healthy) through the rancher AppProject. Rancher creates
+# the management.cattle.io CRDs, the cattle-global-data namespace and the
+# keycloakoidc AuthConfig on its first start; these files fill in our part.
+#
+#   auth.yaml     log in with Keycloak (realm "platform", client "rancher"),
+#                 only members of platform-admins and developers
+#   roles.yaml    platform-admins are Rancher admins; everyone else starts
+#                 with no access and gets it per Project
+#   route.yaml    http://rancher.localhost through Traefik
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - auth.yaml
+  - roles.yaml
+  - route.yaml

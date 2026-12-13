@@ -167,6 +167,50 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "rancher",
+      "name": "Rancher",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${RANCHER_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "${PLATFORM_SCHEME}://rancher.${PLATFORM_DOMAIN}/verify-auth"
+      ],
+      "webOrigins": [
+        "${PLATFORM_SCHEME}://rancher.${PLATFORM_DOMAIN}"
+      ],
+      "attributes": {
+        "post.logout.redirect.uris": "${PLATFORM_SCHEME}://rancher.${PLATFORM_DOMAIN}/dashboard/auth/login"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "rancher",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
     }
   ]
 }

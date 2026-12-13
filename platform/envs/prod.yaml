@@ -31,3 +31,10 @@ components:
   # secret isn't needed here.
   argocd-sso:
     enabled: false
+  # Rancher runs once, on the hub next to ArgoCD. This cluster is imported
+  # into it as a downstream cluster (Rancher's cattle-cluster-agent), not given
+  # a Rancher of its own. docs/rancher.md
+  rancher:
+    enabled: false
+  rancher-config:
+    enabled: false

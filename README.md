@@ -38,6 +38,7 @@ flowchart LR
 |---|---|---|
 | GitOps | Root app, app of apps and one ApplicationSet that deploys every registered cluster | [ADR-0001 App-of-Apps](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0001-argocd-app-of-apps.md), [ADR-0007 Environments as clusters](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0007-environments-as-clusters-with-one-applicationset.md) |
 | Identity | One Keycloak realm as code, OIDC for ArgoCD and Grafana, oauth2-proxy for the rest | [ADR-0002 Keycloak realm design](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0002-keycloak-realm-design.md) |
+| Cluster management (add-on) | Rancher on the hub, logging in with the same Keycloak realm; teams create namespaces in their Rancher Project, ArgoCD deploys into them | [ADR-0008 Rancher next to ArgoCD](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0008-rancher-for-cluster-access-next-to-argocd.md), [docs/rancher.md](docs/rancher.md) |
 | Multi-tenancy | Locked-down AppProjects, a tenant onboarding folder per team | [ADR-0003 Tenant isolation](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0003-tenant-isolation-with-argocd-appprojects.md), [docs/tenants.md](docs/tenants.md) |
 | Secrets | Every secret declared as an ExternalSecret, none stored in git | [ADR-0004 External Secrets](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0004-secrets-with-external-secrets-operator.md) |
 | Supply chain | Kyverno admits our images only if CI signed them (cosign keyless) | [ADR-0005 Keyless signature verification](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0005-keyless-image-signature-verification.md) |
@@ -80,9 +81,11 @@ Every environment gets:
 | Kyverno policies | 6 validating policies + image signature verification (see below) | manifests in this repo |
 | IngressRoutes | dev: `grafana.localhost`, `prometheus.localhost`; staging/prod: Grafana on its own domain over HTTPS | manifests + kustomize overlays in this repo |
 
+**Add-on: Rancher.** `RANCHER=1 scripts/kind-up.sh` adds Rancher (`rancher/rancher` 2.16.0, about 1.5 GB more) at http://rancher.localhost, with Keycloak login, `platform-admins` as Rancher admins and developers starting with no access until a Project grants it. It runs only on clusters labelled `addons.platform.charlmex.io/rancher=true`, and has its own CI job. See [docs/rancher.md](docs/rancher.md).
+
 Falco, Vault and Longhorn are in the component list in `platform/values.yaml` but disabled, because each needs something a laptop kind cluster does not have (see the comment on each). An environment turns one on with `enabled: true` in its `platform/envs/<env>.yaml`.
 
-Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets), real Keycloak logins to every UI with the right roles, the example tenant end to end (signed image, Postgres backup, canary analysis catching a failing pod), and a Velero backup-delete-restore drill before the check goes green.
+Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets), real Keycloak logins to every UI with the right roles, the example tenant end to end (signed image, Postgres backup, canary analysis catching a failing pod), and a Velero backup-delete-restore drill before the check goes green. A second job, in parallel, deploys the lite profile with the Rancher add-on and logs in to Rancher through Keycloak as both demo users, checking each one's role.
 
 ## Repository layout
 
@@ -90,7 +93,7 @@ Every pull request is checked by CI: all charts are rendered and validated with 
 bootstrap/
   kind-config.yaml        kind cluster, NodePorts 30080/30443 mapped to host 80/443
   argocd/                 pinned ArgoCD install (kustomize) + argocd-cm settings + resources + HTTP behind Traefik
-  projects.yaml           ArgoCD AppProjects: default locked, bootstrap, platform, ingress, argocd-secrets, tenant-onboarding, tenants
+  projects.yaml           ArgoCD AppProjects: default locked, bootstrap, platform, ingress, argocd-secrets, rancher, tenant-onboarding, tenants
   platform-appset.yaml    one platform-<env> app of apps per registered cluster
   root-app.yaml           the only Application applied by hand: syncs the two files above
 platform/                 the app of apps as a Helm chart
@@ -101,6 +104,7 @@ values/
   <env>/<chart>.yaml      per-environment values (optional)
 base/
   identity/                           Keycloak realm as code + ArgoCD's OIDC secret
+  rancher/                            Rancher add-on: Keycloak login, admin binding, default role, route
   tenants/<team>/                     a team's onboarding: namespace, quota, the secrets it may use
   backup/                             the SeaweedFS buckets for Velero and Postgres
   networking/traefik-ingressroutes/   dev IngressRoutes for every UI (*.localhost) + SSO middleware
@@ -115,6 +119,7 @@ docs/
   tenants.md              how a team runs an app: onboarding, Postgres, canary releases, SLO, recovery
   signing-images.md       how CI signs images so verify-image-signatures admits them
   backup-and-restore.md   what Velero protects, the restore drill, full cluster loss
+  rancher.md              the Rancher add-on: turning it on, logging in, how it fits with ArgoCD
 apps/
   demo-app/               example tenant workload: Go notes API on Postgres, released and signed by .github/workflows/demo-app.yaml
     deploy/               its manifests: Postgres cluster + backups, Rollout + analysis, SLO rules, dashboard

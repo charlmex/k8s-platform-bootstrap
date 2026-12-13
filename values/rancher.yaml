@@ -1,0 +1,62 @@
+# Overrides for the rancher chart: Rancher, the cluster management UI and API.
+# An add-on: it runs only on a cluster labelled
+# addons.platform.charlmex.io/rancher=true (RANCHER=1 scripts/kind-up.sh).
+# Defaults: https://github.com/rancher/rancher/blob/release/v2.16/chart/values.yaml
+#
+# What it is for here: one place where people log in (Keycloak), see the
+# clusters, and create namespaces inside the Rancher Project of their team.
+# ArgoCD stays the only thing that deploys; Rancher's own GitOps (Fleet's
+# continuous delivery) is switched off below. docs/rancher.md
+
+# The URL Rancher builds links and its OIDC redirect from. On kind every UI is
+# http://<name>.localhost through Traefik; on a real hub, its own domain.
+hostname: rancher.localhost
+
+# TLS ends at Traefik, as for every other UI here, so Rancher needs no
+# certificate of its own, and no cert-manager. Rancher's chart can also run
+# its own Ingress or Gateway; the route is an IngressRoute in base/rancher
+# instead, like every other UI.
+tls: external
+networkExposure:
+  type: none
+ingress:
+  enabled: false
+
+# One replica on a laptop. The chart's default of 3 is for an HA hub.
+replicas: 1
+
+extraEnv:
+  # Rancher's server-url setting, from the environment so it is set before the
+  # first login and nobody has to type it into the first-login screen.
+  - name: CATTLE_SERVER_URL
+    value: http://rancher.localhost
+
+# Off on the hub:
+#   turtles              Cluster API controllers, for provisioning new RKE2/K3s
+#                        clusters from Rancher. This platform imports clusters
+#                        it did not create, so it saves several hundred MB.
+#                        Remove it from the list to provision clusters.
+#   continuous-delivery  Fleet's GitOps (GitRepos). ArgoCD is the one GitOps
+#                        engine; two would fight over the same objects. Fleet
+#                        itself still runs: Rancher uses it to manage its agents.
+features: "turtles=false,continuous-delivery=false"
+
+# Rancher idles at 700 MB to 1 GB on a single-node cluster and spikes while it
+# installs its system charts on first start.
+resources:
+  requests:
+    cpu: 250m
+    memory: 1Gi
+  limits:
+    memory: 2Gi
+
+# First start installs Fleet and the webhook before /healthz answers; give it
+# 5 minutes instead of 2 on a slow laptop or CI runner.
+startupProbe:
+  timeoutSeconds: 5
+  periodSeconds: 10
+  failureThreshold: 30
+
+# The break-glass local admin. Without bootstrapPassword (which would put a
+# password in this file), Rancher generates one into the bootstrap-secret
+# Secret on first start. docs/rancher.md shows how to read it.

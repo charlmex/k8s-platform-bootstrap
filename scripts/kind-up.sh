@@ -3,6 +3,7 @@
 #
 #   scripts/kind-up.sh                 # create cluster, install ArgoCD, sync master
 #   PROFILE=lite scripts/kind-up.sh    # skip heavy components (less memory)
+#   RANCHER=1 scripts/kind-up.sh       # add Rancher (about 1.5 GB more), docs/rancher.md
 #   REVISION=<sha> scripts/kind-up.sh  # sync a branch or commit instead (used by CI)
 #   SKIP_CLUSTER=1 scripts/kind-up.sh  # reuse an existing cluster/context
 #
@@ -13,6 +14,8 @@ cd "$(dirname "$0")/.."
 CLUSTER=platform
 REVISION=${REVISION:-}
 PROFILE=${PROFILE:-full}
+RANCHER=${RANCHER:-}
+[[ -n "$RANCHER" && "$RANCHER" != 0 ]] && RANCHER=true || RANCHER=false
 
 if [[ -z "${SKIP_CLUSTER:-}" ]]; then
   if ! kind get clusters | grep -qx "$CLUSTER"; then
@@ -62,7 +65,13 @@ if ! kubectl -n platform-secrets get secret sso-clients >/dev/null 2>&1; then
     --from-literal=argocd="$(openssl rand -hex 24)" \
     --from-literal=grafana="$(openssl rand -hex 24)" \
     --from-literal=oauth2-proxy="$(openssl rand -hex 24)" \
-    --from-literal=oauth2-proxy-cookie="$(openssl rand -hex 16)"
+    --from-literal=oauth2-proxy-cookie="$(openssl rand -hex 16)" \
+    --from-literal=rancher="$(openssl rand -hex 24)"
+fi
+# Clusters created before Rancher's client existed: add its secret.
+if [[ -z "$(kubectl -n platform-secrets get secret sso-clients -o jsonpath='{.data.rancher}')" ]]; then
+  kubectl -n platform-secrets patch secret sso-clients --type merge \
+    -p "{\"stringData\":{\"rancher\":\"$(openssl rand -hex 24)\"}}"
 fi
 if ! kubectl -n platform-secrets get secret sso-users >/dev/null 2>&1; then
   kubectl -n platform-secrets create secret generic sso-users \
@@ -80,7 +89,7 @@ echo "==> Applying the ArgoCD projects"
 # The root app keeps them in sync from git afterwards.
 kubectl apply -f bootstrap/projects.yaml
 
-echo "==> Registering this cluster as env=dev, profile=$PROFILE"
+echo "==> Registering this cluster as env=dev, profile=$PROFILE, rancher=$RANCHER"
 # The platform ApplicationSet generates one app of apps per cluster that has a
 # platform.charlmex.io/env label. Registering a cluster is deliberately not in
 # git: for a real cluster this Secret holds its credentials (argocd cluster add
@@ -95,6 +104,7 @@ metadata:
     argocd.argoproj.io/secret-type: cluster
     platform.charlmex.io/env: dev
     platform.charlmex.io/profile: $PROFILE
+    addons.platform.charlmex.io/rancher: "$RANCHER"
 stringData:
   name: dev
   server: https://kubernetes.default.svc
@@ -133,6 +143,7 @@ Once it's synced, log in with Keycloak (every URL and login: docs/accessing-the-
   Traefik       http://traefik.localhost/dashboard/
   SeaweedFS     http://seaweedfs.localhost     (S3 API: http://s3.localhost)
   Keycloak      http://keycloak.localhost/admin   (realm "platform")
+  Rancher       http://rancher.localhost       "Log in with Keycloak" (RANCHER=1 only)
 
 CLIs (velero, argocd): scripts/install-tools.sh
 MSG

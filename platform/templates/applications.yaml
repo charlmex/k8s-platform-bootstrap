@@ -1,5 +1,7 @@
 {{- range $name, $c := .Values.components }}
-{{- if and $c.enabled (or (not $c.heavy) (eq $.Values.profile "full")) }}
+{{- /* heavy: full profile only. addon: only where that add-on is turned on. */}}
+{{- $addonOn := or (not $c.addon) (index (default dict $.Values.addons) $c.addon) }}
+{{- if and $c.enabled (or (not $c.heavy) (eq $.Values.profile "full")) $addonOn }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
