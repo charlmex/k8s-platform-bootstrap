@@ -376,19 +376,22 @@ jobs:
               -d "{\"code\": \"$code\", \"responseType\": \"json\"}" \
               'http://rancher.localhost/v3-public/keyCloakOIDCProviders/keycloakoidc?action=login' | jq -er .token
           }
+          # Tokens go into header files, so the trace never shows them.
           set +x   # keep the passwords and tokens out of the log
-          admin_token=$(rancher_login platform-admin "$(secret platform-admin)")
-          dev_token=$(rancher_login developer "$(secret developer)")
-          echo "::add-mask::$admin_token"; echo "::add-mask::$dev_token"
+          for u in platform-admin developer; do
+            token=$(rancher_login "$u" "$(secret "$u")")
+            echo "::add-mask::$token"
+            printf 'Authorization: Bearer %s' "$token" > "$RUNNER_TEMP/$u.header"
+          done
           set -x
-          api() { curl -fsS -H "Authorization: Bearer $1" "http://rancher.localhost$2"; }
+          api() { curl -fsS -H @"$RUNNER_TEMP/$1.header" "http://rancher.localhost$2"; }
 
           # platform-admins: Rancher admin, through the group binding.
-          api "$admin_token" /v3/clusters | jq -e '.data | map(.id) | index("local") != null'
+          api platform-admin /v3/clusters | jq -e '.data | map(.id) | index("local") != null'
           # developers: can log in, see no cluster, and got only user-base
           # (the default from base/rancher/roles.yaml), not "user".
-          api "$dev_token" /v3/clusters | jq -e '.data | length == 0'
-          dev_user=$(api "$dev_token" '/v3/users?me=true' | jq -er '.data[0].id')
+          api developer /v3/clusters | jq -e '.data | length == 0'
+          dev_user=$(api developer '/v3/users?me=true' | jq -er '.data[0].id')
           roles=$(kubectl get globalrolebindings.management.cattle.io -o json |
             jq -c --arg u "$dev_user" '[.items[] | select(.userName == $u) | .globalRoleName] | sort')
           test "$roles" = '["user-base"]'
