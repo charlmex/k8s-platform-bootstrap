@@ -5,7 +5,7 @@
 # the platform by pointing revision at a tag once it has run on staging:
 #   revision: v1.4.0
 env: prod
-revision: master
+revision: main
 
 components:
   # Backups go to the cloud's object storage (values/prod/velero.yaml).

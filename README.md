@@ -218,7 +218,7 @@ Then open any of these and log in with Keycloak as `platform-admin` (password: `
 
 `*.localhost` resolves to 127.0.0.1 in browsers and curl, so no `/etc/hosts` edits are needed for these. For the velero and argocd CLIs run `scripts/install-tools.sh`. [docs/accessing-the-platform.md](docs/accessing-the-platform.md) covers every UI and CLI, the users and groups, break-glass logins, what is exposed on staging and prod, and the S3 API.
 
-To test a branch instead of `master`:
+To test a branch instead of `main`:
 
 ```bash
 REVISION=my-branch scripts/kind-up.sh

@@ -25,7 +25,7 @@ addons:
 # them at this revision, so promoting an environment to a new release of the
 # platform is a one-line change to revision in envs/<env>.yaml.
 repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
-revision: master
+revision: main
 
 # One entry per component. A chart component gets its upstream chart at the
 # pinned version plus two values files from this repo:

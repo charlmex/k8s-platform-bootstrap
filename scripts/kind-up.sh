@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bring up the dev platform on a local kind cluster.
 #
-#   scripts/kind-up.sh                 # create cluster, install ArgoCD, sync master
+#   scripts/kind-up.sh                 # create cluster, install ArgoCD, sync main
 #   PROFILE=lite scripts/kind-up.sh    # skip heavy components (less memory)
 #   RANCHER=1 scripts/kind-up.sh       # add Rancher (about 1.5 GB more), docs/rancher.md
 #   REVISION=<sha> scripts/kind-up.sh  # sync a branch or commit instead (used by CI)
@@ -112,16 +112,16 @@ stringData:
 EOF
 
 if [[ -z "$REVISION" ]]; then
-  echo "==> Applying the root app (tracks master)"
+  echo "==> Applying the root app (tracks main)"
   kubectl apply -f bootstrap/root-app.yaml
 else
-  # The root app would sync the ApplicationSet from master. To test a branch,
+  # The root app would sync the ApplicationSet from main. To test a branch,
   # apply the ApplicationSet directly with the platform chart, the values files
   # and the manifests all read at $REVISION. Everything below it (app of apps,
-  # waves, health checks) runs exactly as it does from master.
+  # waves, health checks) runs exactly as it does from main.
   echo "==> Applying the platform ApplicationSet at $REVISION"
   awk -v rev="$REVISION" '
-    { gsub("targetRevision: master", "targetRevision: " rev); print }
+    { gsub("targetRevision: main", "targetRevision: " rev); print }
     /^          parameters:$/ { print "            - name: revision"; print "              value: " rev }
   ' bootstrap/platform-appset.yaml | kubectl apply -f -
 fi
