@@ -8,7 +8,7 @@
 #     traefik:
 #       chart: {version: 43.1.0}
 env: staging
-revision: master
+revision: main
 
 components:
   # Backups go to the cloud's object storage (values/staging/velero.yaml).

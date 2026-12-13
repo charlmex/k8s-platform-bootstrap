@@ -4,7 +4,7 @@ name: demo-app
 # A demo-app-v* tag: the same, then publish ghcr.io/charlmex/demo-app:<version>
 # and sign it with cosign (keyless). Kyverno's verify-image-signatures policy
 # admits ghcr.io/charlmex images only with a signature from a workflow on
-# master or a tag, so a tag is the release.
+# main or a tag, so a tag is the release.
 on:
   pull_request:
     paths:

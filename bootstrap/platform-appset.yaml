@@ -38,7 +38,7 @@ spec:
       project: bootstrap
       source:
         repoURL: https://github.com/charlmex/k8s-platform-bootstrap.git
-        targetRevision: master
+        targetRevision: main
         path: platform
         helm:
           valueFiles:

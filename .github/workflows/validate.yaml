@@ -3,7 +3,7 @@ name: validate
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -61,7 +61,7 @@ jobs:
 
       - name: Install ArgoCD and sync the platform ApplicationSet at this commit
         env:
-          # For a PR, sync the PR's head commit, not master.
+          # For a PR, sync the PR's head commit, not main.
           REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
           SKIP_CLUSTER: "1"
         run: scripts/kind-up.sh
