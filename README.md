@@ -7,6 +7,8 @@
 
 One command brings up a kind cluster and installs ArgoCD, and ArgoCD then builds the rest of the platform from this repo. The same definitions deploy to dev, staging and prod clusters through one ApplicationSet; locally only dev runs, and CI renders and validates all three.
 
+Want to know what each piece does, why it was chosen and where it lives? Read **[How it's built](docs/how-its-built.md)**. It also links to step-by-step tutorials, like [k8s-multi-tenancy-lab](https://github.com/charlmex/k8s-multi-tenancy-lab), if you'd rather build the pieces yourself.
+
 ## Architecture
 
 ```mermaid
@@ -114,6 +116,7 @@ base/
   secrets/                            ExternalSecrets + the secret store per environment
   rbac/
 docs/
+  how-its-built.md        every component: what it does, why, where it lives, and tutorials to learn it
   accessing-the-platform.md  every UI, login and CLI, dev and staging/prod
   local-walkthrough.md    step-by-step local run, verification and troubleshooting
   tenants.md              how a team runs an app: onboarding, Postgres, canary releases, SLO, recovery
