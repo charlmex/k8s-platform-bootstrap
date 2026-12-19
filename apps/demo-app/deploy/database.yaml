@@ -24,12 +24,19 @@ spec:
       database: app
       owner: app
       # OpenBao creates short-lived users that act as "app"
-      # (base/openbao/database), so its role needs ADMIN on app, which only
-      # a superuser can grant, once, here. Its password comes from the
-      # managed role below.
+      # (base/openbao/database). It does that as openbao_users, a role only
+      # a superuser can set up, once, here: CREATEROLE and ADMIN on app.
+      # Postgres then gives openbao_users, not openbao, ADMIN on each user,
+      # which is what dropping one takes. CloudNativePG mustn't manage
+      # openbao_users: it revokes every membership a managed role has
+      # outside its inRoles, and openbao_users holds one per live user.
+      # (With openbao as the creator, it did exactly that to openbao, and
+      # revoking a login failed with "permission denied to drop role".)
       postInitApplicationSQL:
-        - CREATE ROLE openbao WITH LOGIN CREATEROLE
-        - GRANT app TO openbao WITH ADMIN OPTION
+        - CREATE ROLE openbao_users NOLOGIN CREATEROLE
+        - GRANT app TO openbao_users WITH ADMIN OPTION
+        - CREATE ROLE openbao WITH LOGIN
+        - GRANT openbao_users TO openbao
         - GRANT pg_signal_backend TO openbao
   managed:
     roles:
@@ -39,8 +46,7 @@ spec:
       - name: openbao
         ensure: present
         login: true
-        createrole: true
-        inRoles: [app, pg_signal_backend]
+        inRoles: [openbao_users, pg_signal_backend]
         passwordSecret:
           name: demo-db-openbao
   # Continuous WAL archiving to object storage through the Barman Cloud

@@ -42,6 +42,7 @@ flowchart LR
 | A tenant's database logins | [base/tenants/demo/openbao.yaml](../base/tenants/demo/openbao.yaml), [database-logins/](../base/tenants/demo/database-logins) |
 | Alerts and scraping | [base/observability/](../base/observability) (group `secrets`) |
 | Operator CLI | [scripts/bao.sh](../scripts/bao.sh) |
+| Keycloak login and the UI route: the Job that configures OIDC, the IngressRoute | [base/openbao-oidc/](../base/openbao-oidc) |
 
 ## How it comes up
 
@@ -85,11 +86,42 @@ Each role binds one ServiceAccount in one namespace to one policy:
 | `external-secrets` | `external-secrets/external-secrets` | [external-secrets.hcl](../base/openbao/policies/external-secrets.hcl) | read `platform/data/*`. No list, no write, no database logins. |
 | `tenant-demo` | `demo/demo-secrets` | [tenant-demo.hcl](../base/openbao/policies/tenant-demo.hcl) | read `database/creds/demo-app`. Nothing else. |
 | `operator` | `openbao/openbao-admin` | [operator.hcl](../base/openbao/policies/operator.hcl) | everything. Break-glass, 15-minute tokens. |
+| `oidc-setup` | `openbao/openbao-oidc-setup` | [oidc-setup.hcl](../base/openbao/policies/oidc-setup.hcl) | configure the `oidc` auth method and its two groups, and read Keycloak's client secret. 10-minute tokens. |
 
-The NetworkPolicy lets only the `external-secrets` and `monitoring` namespaces
-(and the OpenBao pods themselves) open a connection to the API, and only the
+People log in with Keycloak instead, below.
+
+The NetworkPolicy lets only the `external-secrets`, `monitoring` and `traefik`
+namespaces, the OIDC setup Job and the OpenBao pods themselves open a
+connection to the API, and only the
 OpenBao pods reach the Raft port. A tenant pod can't even reach OpenBao: its
 secrets arrive as ordinary Kubernetes Secrets, delivered by External Secrets.
+
+## Logging in
+
+The UI is at http://openbao.localhost. Choose method **OIDC**, leave the role
+empty and click *Sign in with OIDC Provider*: Keycloak's login page opens, and
+you come back with a 1-hour token (renewable to 8 hours). Your Keycloak groups
+decide what it can do:
+
+| Keycloak group | OpenBao group | Policy | Can |
+|---|---|---|---|
+| `platform-admins` (`demo-admin`) | `platform-admins` | [operator.hcl](../base/openbao/policies/operator.hcl) | everything |
+| `developers` (`demo-developer`) | `developers` | [developer.hcl](../base/openbao/policies/developer.hcl) | list the platform's secret names and versions. Not read a value. |
+
+Anyone else gets a token with only the `default` policy, which can look up
+itself and nothing more. From a laptop, `bao login -method=oidc` works too: the
+Keycloak client also allows the CLI's `http://localhost:8250/oidc/callback`.
+
+Why a Job and not `init.hcl`: writing the OIDC config makes OpenBao fetch
+Keycloak's discovery document, and Keycloak isn't up when OpenBao first
+starts. So `init.hcl` only creates the client secret, the `oidc-setup` policy
+and its role, and the `openbao-oidc-setup` Job (an ArgoCD Sync hook, wave 2)
+logs in with its ServiceAccount, waits for Keycloak and writes the auth method,
+its default role and the two external groups. It runs on every sync and
+changes nothing when everything is already there. The client secret goes from
+OpenBao to Keycloak through External Secrets, like the other clients', and the
+Job pipes it from `bao kv get` into the config, so it never appears in a
+command line or a log.
 
 ## Short-lived database logins
 
@@ -101,10 +133,15 @@ engine creates a Postgres user per request:
   `app` on login, so the tables it creates are owned by `app` and survive it.
 - When the lease ends (expiry, or `bao lease revoke`), OpenBao ends that user's
   sessions and drops it.
-- The `openbao` Postgres role that does this is created by CloudNativePG from a
-  password OpenBao generated (`demo-db-openbao`), with `ADMIN` on `app` granted
-  once at bootstrap. It can create users that act as `app`, and nothing above
-  that.
+- OpenBao logs in as `openbao`, a role CloudNativePG manages with a password
+  OpenBao generated (`demo-db-openbao`). It creates and drops the users as
+  `openbao_users` (`SET LOCAL ROLE`), a role set up once at bootstrap with
+  `CREATEROLE` and `ADMIN` on `app`, so it can make users that act as `app`
+  and nothing above that. The detour matters: Postgres gives the creator
+  `ADMIN` on each new user, which dropping it needs, and CloudNativePG revokes
+  any membership of a managed role it wasn't told about. With `openbao` as the
+  creator, revoking a login sometimes failed with "permission denied to drop
+  role". `openbao_users` isn't managed, so its rights stay put.
 - External Secrets' `VaultDynamicSecret` generator asks for a new user every 30
   minutes and writes `demo-db-dynamic` (username, password, uri). The previous
   user keeps working until its hour is up, so a consumer that rereads the
@@ -158,6 +195,11 @@ add the same entry to `init.hcl` (with `{{ random N }}`) so new clusters have
 it, then an ExternalSecret in `base/secrets/externalsecrets/`. On staging and
 prod, the entry goes into AWS Secrets Manager under the same name.
 
+**A cluster made before something was added to `init.hcl`.** `init.hcl` runs
+once, on a new cluster, so an existing one doesn't get the addition (the
+Keycloak login needs its `oidc-setup` role and the `openbao` client secret).
+Recreate the cluster: `kind delete cluster --name platform && scripts/kind-up.sh`.
+
 **Rotate a platform secret.** `scripts/bao.sh kv patch platform/<name> key=<new>`.
 External Secrets picks it up within its `refreshInterval` (an hour), or at
 once with `kubectl annotate externalsecret <name> force-sync=$(date +%s) --overwrite`.
@@ -194,8 +236,8 @@ schedule; the chart has a snapshot agent for it.
   NetworkPolicy limits who connects, but it is plaintext. Next: a
   cert-manager certificate, which means moving cert-manager ahead of OpenBao
   in the waves.
-- **No human logins.** The operator role is a ServiceAccount token. Next:
-  OIDC through Keycloak, `platform-admins` to an admin policy, so people log
-  in to the UI with SSO and the operator role stays for emergencies.
+- **Admins get everything.** `platform-admins` map to the operator policy.
+  In production they would get a narrower admin policy, with the operator
+  token kept for emergencies and every use of it alerted on.
 - **One node.** kind has a single node, so the three pods share it and the
   chart's anti-affinity is off. Raft survives a pod, not a node.

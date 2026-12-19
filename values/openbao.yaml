@@ -149,7 +149,8 @@ server:
 
   # Who may talk to OpenBao. The API (8200): External Secrets, which makes
   # every call for the platform store and the tenants' stores; Prometheus;
-  # and the other OpenBao pods. Raft (8201): only the other OpenBao pods.
+  # Traefik, for the UI at openbao.localhost (base/openbao-oidc); the Job
+  # that sets up Keycloak login; and the other OpenBao pods. Raft (8201): only the other OpenBao pods.
   # Everything else in the cluster, tenant pods included, gets no connection
   # at all.
   networkPolicy:
@@ -160,7 +161,13 @@ server:
               matchExpressions:
                 - key: kubernetes.io/metadata.name
                   operator: In
-                  values: [external-secrets, monitoring]
+                  values: [external-secrets, monitoring, traefik]
+        ports:
+          - {port: 8200, protocol: TCP}
+      - from:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: openbao-oidc-setup
         ports:
           - {port: 8200, protocol: TCP}
       - from:
@@ -172,6 +179,7 @@ server:
           - {port: 8201, protocol: TCP}
 
 ui:
-  # The UI is served by the server on 8200 (no route yet: logging in needs a
-  # token, and human logins through Keycloak are the next step).
+  # The UI is served by the server itself on 8200 (ui = true above) and
+  # routed at http://openbao.localhost (base/openbao-oidc). The chart's
+  # separate UI Service isn't needed.
   enabled: false

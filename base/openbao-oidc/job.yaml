@@ -1,0 +1,70 @@
+# Logs in to OpenBao as its own ServiceAccount (Kubernetes auth, role
+# oidc-setup, which may only touch the oidc auth method, the identity groups
+# and OpenBao's client secret) and runs setup-oidc.sh.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openbao-oidc-setup
+  namespace: openbao
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: openbao-oidc-setup
+  namespace: openbao
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    # Kept after it finishes, for its logs; the next sync replaces it.
+    ignore-check.kube-linter.io/job-ttl-seconds-after-finished: "ArgoCD hook, replaced on the next sync"
+spec:
+  backoffLimit: 20
+  template:
+    metadata:
+      labels:
+        # The OpenBao NetworkPolicy lets this label in (values/openbao.yaml).
+        app.kubernetes.io/name: openbao-oidc-setup
+    spec:
+      serviceAccountName: openbao-oidc-setup
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: setup
+          # The bao CLI, from the same image as the servers.
+          image: quay.io/openbao/openbao:2.7.4
+          command: [sh, /config/setup-oidc.sh]
+          env:
+            - name: BAO_ADDR
+              value: http://openbao-active.openbao.svc:8200
+            # The CLI keeps a token helper file in $HOME.
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: openbao-oidc-setup
+        - name: tmp
+          emptyDir:
+            sizeLimit: 8Mi

@@ -141,7 +141,7 @@ You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Ky
 
 The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
 
-**Expected:** 29 Applications `Synced  Healthy`: `root`, `platform-dev` and the 27 `dev-*` components (14 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS, its bucket Job, Velero, cert-manager, CloudNativePG, its backup plugin, Argo Rollouts and the demo tenant).
+**Expected:** 30 Applications `Synced  Healthy`: `root`, `platform-dev` and the 28 `dev-*` components (15 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS, its bucket Job, Velero, cert-manager, CloudNativePG, its backup plugin, Argo Rollouts and the demo tenant).
 
 ## 3. Check the UIs
 
@@ -171,7 +171,7 @@ After the first login, the other UIs let you straight in. Try `developer` in a p
 
 **Keycloak:** http://keycloak.localhost/admin is the admin console (user `admin`, password: `scripts/bao.sh kv get -field=password platform/keycloak-admin`). Switch to the `platform` realm to see the users, groups and the three clients from `base/identity/realm/platform-realm.json`. Changes you click here are gone after Keycloak restarts on dev, because git is the source of truth.
 
-**OpenBao:** no UI route yet; use the CLI. `scripts/bao.sh operator raft list-peers` shows three voters, one of them the leader, and `scripts/bao.sh kv list platform` the secrets External Secrets reads. In Grafana's *Explore* on Loki, `{namespace="openbao"} |= `"type":"response"`` is the audit log: every request, who made it and whether it was allowed. [openbao.md](openbao.md)
+**OpenBao:** http://openbao.localhost, "Sign in with Keycloak" (method OIDC, then *Sign in with OIDC Provider*). `demo-admin` gets the operator policy and sees every secret; `demo-developer` can list the platform's secret names but not read a value. From the CLI, `scripts/bao.sh operator raft list-peers` shows three voters, one of them the leader, and `scripts/bao.sh kv list platform` the secrets External Secrets reads. In Grafana's *Explore* on Loki, `{namespace="openbao"} |= `"type":"response"`` is the audit log: every request, who made it and whether it was allowed. [openbao.md](openbao.md)
 
 **SeaweedFS:** http://seaweedfs.localhost is the file browser of the backup store; `/buckets/velero/` fills up in step 6. Its S3 API at http://s3.localhost answers `AccessDenied` to a browser, because S3 requests must be signed. That's expected.
 

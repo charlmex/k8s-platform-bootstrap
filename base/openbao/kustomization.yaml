@@ -19,5 +19,7 @@ configMapGenerator:
       - policy-external-secrets.hcl=policies/external-secrets.hcl
       - policy-tenant-demo.hcl=policies/tenant-demo.hcl
       - policy-operator.hcl=policies/operator.hcl
+      - policy-oidc-setup.hcl=policies/oidc-setup.hcl
+      - policy-developer.hcl=policies/developer.hcl
       - demo-app-create.sql=database/demo-app-create.sql
       - demo-app-revoke.sql=database/demo-app-revoke.sql

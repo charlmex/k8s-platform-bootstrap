@@ -62,6 +62,15 @@ components:
       name: openbao
       version: 0.30.9
 
+  openbao-oidc:
+    # "Sign in with Keycloak" for OpenBao, and its UI at
+    # http://openbao.localhost (base/openbao-oidc). Once Keycloak is up.
+    enabled: true
+    wave: 2
+    namespace: openbao
+    path: base/openbao-oidc
+    syncOptions: [SkipDryRunOnMissingResource=true]
+
   external-secrets:
     # Turns the ExternalSecrets in base/secrets into Kubernetes Secrets. First,
     # because charts in later waves read those Secrets.

@@ -63,6 +63,20 @@ initialize "auth" {
       policy = { eval_source = "file", eval_type = "string", path = "/openbao/selfinit/policy-tenant-demo.hcl" }
     }
   }
+  request "policy-oidc-setup" {
+    operation = "update"
+    path      = "sys/policies/acl/oidc-setup"
+    data = {
+      policy = { eval_source = "file", eval_type = "string", path = "/openbao/selfinit/policy-oidc-setup.hcl" }
+    }
+  }
+  request "policy-developer" {
+    operation = "update"
+    path      = "sys/policies/acl/developer"
+    data = {
+      policy = { eval_source = "file", eval_type = "string", path = "/openbao/selfinit/policy-developer.hcl" }
+    }
+  }
   request "policy-operator" {
     operation = "update"
     path      = "sys/policies/acl/operator"
@@ -94,6 +108,21 @@ initialize "auth" {
       token_policies                   = ["tenant-demo"]
       token_ttl                        = "1h"
       token_max_ttl                    = "4h"
+    }
+  }
+  # The Job that sets up "Sign in with Keycloak" once Keycloak is up
+  # (base/openbao-oidc). It can't be done here: OpenBao checks Keycloak's
+  # discovery document when the OIDC config is written, and Keycloak starts
+  # after OpenBao.
+  request "role-oidc-setup" {
+    operation = "update"
+    path      = "auth/kubernetes/role/oidc-setup"
+    data = {
+      bound_service_account_names      = ["openbao-oidc-setup"]
+      bound_service_account_namespaces = ["openbao"]
+      token_policies                   = ["oidc-setup"]
+      token_ttl                        = "10m"
+      token_max_ttl                    = "10m"
     }
   }
   request "role-operator" {
@@ -144,6 +173,7 @@ initialize "secrets" {
         oauth2-proxy        = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
         oauth2-proxy-cookie = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
         rancher             = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
+        openbao             = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
       }
     }
   }
