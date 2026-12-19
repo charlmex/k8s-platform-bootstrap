@@ -319,7 +319,16 @@ jobs:
           # deleted pod comes back unsealed by itself and rejoins as a voter,
           # and External Secrets still reads through the store.
           active=$(kubectl -n openbao get pod -l openbao-active=true -o jsonpath='{.items[0].metadata.name}')
+          uid=$(kubectl -n openbao get pod "$active" -o jsonpath='{.metadata.uid}')
           kubectl -n openbao delete pod "$active"
+          # The StatefulSet recreates it under the same name; wait for the new
+          # pod to exist before waiting for it to be Ready (kubectl wait fails
+          # at once on a pod that isn't there yet).
+          for i in $(seq 1 60); do
+            new=$(kubectl -n openbao get pod "$active" -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
+            [ -n "$new" ] && [ "$new" != "$uid" ] && break
+            sleep 2
+          done
           kubectl -n openbao wait pod "$active" --for=condition=Ready --timeout=180s
           for i in $(seq 1 30); do [ "$(voters)" = 3 ] && break; sleep 5; done
           test "$(voters)" = 3
