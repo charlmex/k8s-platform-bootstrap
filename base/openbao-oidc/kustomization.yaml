@@ -1,0 +1,26 @@
+# "Sign in with Keycloak" for OpenBao's UI and CLI, and its route at
+# http://openbao.localhost (dev). A component of its own (openbao-oidc, wave
+# 2), because it needs Keycloak up, and OpenBao starts long before Keycloak.
+#
+# - setup-oidc.sh, run by the Job: enables the oidc auth method, points it at
+#   the platform realm, and maps the Keycloak groups to policies
+#   (platform-admins -> operator, developers -> developer).
+# - The Job is an ArgoCD Sync hook, like base/backup's bucket Job: a Job's pod
+#   template is immutable, so a hook that is deleted and run again on every
+#   sync is the only kind that can change. The script is in a ConfigMap
+#   (wave -1) so that changing it makes the app OutOfSync and reruns the Job.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - job.yaml
+  - route.yaml
+generatorOptions:
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: openbao-oidc-setup
+    namespace: openbao
+    files:
+      - setup-oidc.sh
+    options:
+      annotations:
+        argocd.argoproj.io/sync-wave: "-1"

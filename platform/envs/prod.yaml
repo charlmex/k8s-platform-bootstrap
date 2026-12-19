@@ -27,6 +27,8 @@ components:
     enabled: false
   openbao:
     enabled: false
+  openbao-oidc:
+    enabled: false
   secrets:
     path: base/secrets/stores/aws
   ingress-routes:

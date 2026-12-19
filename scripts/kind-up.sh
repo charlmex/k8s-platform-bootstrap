@@ -115,6 +115,7 @@ The passwords are in OpenBao:
   Alertmanager  http://alertmanager.localhost
   Traefik       http://traefik.localhost/dashboard/
   SeaweedFS     http://seaweedfs.localhost     (S3 API: http://s3.localhost)
+  OpenBao       http://openbao.localhost       method OIDC, "Sign in with OIDC Provider"
   Keycloak      http://keycloak.localhost/admin   (realm "platform")
   Rancher       http://rancher.localhost       "Log in with Keycloak" (RANCHER=1 only)
 

@@ -1,0 +1,17 @@
+# http://openbao.localhost: the UI, and the API the UI calls. No oauth2-proxy
+# in front: OpenBao has its own login, "Sign in with Keycloak" (OIDC method),
+# and every API call needs a token anyway. Routed to the active node.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: openbao
+  namespace: openbao
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`openbao.localhost`)
+      kind: Rule
+      services:
+        - name: openbao-active
+          port: 8200

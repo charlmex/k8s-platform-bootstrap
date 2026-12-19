@@ -338,6 +338,37 @@ jobs:
           kubectl -n monitoring get externalsecret grafana-admin \
             -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' | grep -qx True
 
+          # People log in with Keycloak: the UI's "Sign in with Keycloak", done
+          # by hand (base/openbao-oidc). Ask OpenBao for Keycloak's login URL,
+          # log in there, and hand the code Keycloak sends back to OpenBao's
+          # callback. platform-admins get the operator policy; developers can
+          # see which secrets exist but not read them.
+          kubectl -n openbao wait job/openbao-oidc-setup --for=condition=Complete --timeout=300s
+          callback=http://openbao.localhost/ui/vault/auth/oidc/oidc/callback
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors http://openbao.localhost/v1/sys/health | jq -e '.initialized and (.sealed | not)'
+          # $1 user. Prints an OpenBao token for that user.
+          bao_login() {
+            local auth_url out final
+            auth_url=$(curl -fsS -X POST -d "{\"role\": \"default\", \"redirect_uri\": \"$callback\"}" \
+              http://openbao.localhost/v1/auth/oidc/oidc/auth_url | jq -er .data.auth_url)
+            out=$(SSO_PASSWORD=$(scripts/bao.sh kv get -field="$1" platform/sso-users) scripts/sso-login.py "$auth_url" "$1")
+            final=$(jq -r .final_url <<<"$out")
+            [[ $final == "$callback?"* ]] || { echo "Keycloak did not send $1 back to OpenBao: $final"; return 1; }
+            curl -fsS "http://openbao.localhost/v1/auth/oidc/oidc/callback?${final#*\?}" | jq -er .auth.client_token
+          }
+          # Tokens go into header files, so the trace never shows them.
+          set +x
+          for u in platform-admin developer; do
+            token=$(bao_login "$u")
+            echo "::add-mask::$token"
+            printf 'X-Vault-Token: %s' "$token" > "$RUNNER_TEMP/bao-$u.header"
+          done
+          set -x
+          status() { curl -s -o /dev/null -w '%{http_code}' -H @"$RUNNER_TEMP/bao-$1.header" "http://openbao.localhost/v1/$2"; }
+          test "$(status platform-admin platform/data/sso-users)" = 200
+          test "$(status developer platform/data/sso-users)" = 403
+          test "$(status developer 'platform/metadata?list=true')" = 200
+
           # The NetworkPolicy: a pod in another namespace gets no connection.
           if kubectl run np-test -n default --image=curlimages/curl:8.11.1 --restart=Never --rm -i --quiet \
                --overrides='{"spec":{"containers":[{"name":"np-test","image":"curlimages/curl:8.11.1","args":["-sS","-m","5","http://openbao.openbao.svc:8200/v1/sys/health"],"resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}'; then

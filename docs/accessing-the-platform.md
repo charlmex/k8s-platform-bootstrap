@@ -26,6 +26,7 @@ Both are generated per cluster by OpenBao when it first starts, and never commit
 | Traefik dashboard | http://traefik.localhost/dashboard/ | Keycloak (oauth2-proxy) | internal entrypoint only, port-forward |
 | SeaweedFS filer (backup files) | http://seaweedfs.localhost | Keycloak (oauth2-proxy) | doesn't run (cloud object storage) |
 | SeaweedFS S3 API | http://s3.localhost | signed requests only | doesn't run |
+| OpenBao (secret manager) | http://openbao.localhost | "Sign in with Keycloak": method OIDC ([openbao.md](openbao.md#logging-in)) | doesn't run (AWS Secrets Manager) |
 | Rancher (add-on, `RANCHER=1`) | http://rancher.localhost | "Log in with Keycloak" ([rancher.md](rancher.md)) | runs on the hub only; other clusters are imported |
 | Keycloak admin console | http://keycloak.localhost/admin | Keycloak bootstrap admin, below | `https://keycloak.<env-domain>/admin` |
 | demo-app (example tenant API) | http://demo.localhost | none, it's the team's public API ([tenants.md](tenants.md)) | not deployed |
