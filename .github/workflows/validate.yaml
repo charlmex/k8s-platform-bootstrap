@@ -118,7 +118,7 @@ jobs:
         # check what each user got.
         run: |
           set -x
-          secret() { kubectl -n platform-secrets get secret sso-users -o jsonpath="{.data.$1}" | base64 -d; }
+          secret() { scripts/bao.sh kv get -field="$1" platform/sso-users; }
           set +x   # keep the passwords out of the log
           admin_pw=$(secret platform-admin)
           dev_pw=$(secret developer)
@@ -263,6 +263,78 @@ jobs:
           test "$(result ci-bad)" = Failed
           kubectl -n demo delete pod/bad-canary analysisrun/ci-stable analysisrun/ci-bad --wait=false || true
 
+      - name: Secrets (OpenBao)
+        # The dev secret manager (docs/openbao.md): one Raft cluster of three
+        # voters, External Secrets limited to its policy, every request in the
+        # audit log, tenant database logins that stop working the moment they
+        # are revoked, the active node failing over and its pod coming back
+        # unsealed on its own, and nobody outside the allowed namespaces able
+        # to connect.
+        run: |
+          set -x
+          bao() { scripts/bao.sh "$@"; }
+          voters() { bao operator raft list-peers -format=json | jq '[.data.config.servers[] | select(.voter)] | length'; }
+
+          # One cluster, three voters. (A split brain would show 1 here.)
+          test "$(voters)" = 3
+          kubectl get clustersecretstore platform \
+            -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' | grep -qx True
+
+          # External Secrets' policy, in a short-lived token that never leaves
+          # the pod: a platform secret yes, a tenant's database login no.
+          kubectl -n openbao create token openbao-admin --duration=10m |
+            kubectl -n openbao exec -i openbao-0 -c openbao -- sh -ec '
+              BAO_TOKEN=$(bao write -field=token auth/kubernetes/login role=operator jwt=-); export BAO_TOKEN
+              BAO_TOKEN=$(bao token create -policy=external-secrets -ttl=2m -field=token); export BAO_TOKEN
+              bao kv get -field=admin-user platform/grafana-admin | grep -qx admin
+              if bao read database/creds/demo-app 2>/tmp/err; then echo "external-secrets got a tenant login"; exit 1; fi
+              grep -q "permission denied" /tmp/err'
+          # ...and that denial is in the audit log, with the policy that was
+          # refused, on whichever node was active.
+          kubectl -n openbao logs -l app.kubernetes.io/name=openbao --tail=-1 --prefix=false | grep '^{' |
+            jq -e -s 'any(.[]; .type == "response" and .request.path == "database/creds/demo-app"
+              and (.auth.policies // [] | index("external-secrets")) and (.error // "" | test("permission denied")))'
+
+          # The demo team's short-lived Postgres login: External Secrets got
+          # one from OpenBao, it logs in and acts as the database owner.
+          kubectl -n demo wait externalsecret/demo-db-dynamic --for=condition=Ready --timeout=300s
+          user=$(kubectl -n demo get secret demo-db-dynamic -o jsonpath='{.data.username}' | base64 -d)
+          db_pod=$(kubectl -n demo get cluster demo-db -o jsonpath='{.status.currentPrimary}')
+          # The password goes in on stdin, never on a command line or in the log.
+          psql_as() {
+            kubectl -n demo get secret demo-db-dynamic -o jsonpath='{.data.password}' | base64 -d |
+              kubectl -n demo exec -i "$db_pod" -c postgres -- sh -c \
+                'read -r PGPASSWORD; export PGPASSWORD; psql "host=localhost dbname=app user=$0 sslmode=require" -tAc "$1"' "$user" "$1"
+          }
+          test "$(psql_as 'select current_user')" = app
+          # Revoking it ends the login: the user is gone and can't log in again.
+          bao lease revoke -prefix database/creds/demo-app
+          roles() { kubectl -n demo exec "$db_pod" -c postgres -- psql -tAc "select count(*) from pg_roles where rolname = '$user'"; }
+          for i in $(seq 1 12); do [ "$(roles)" = 0 ] && break; sleep 5; done
+          test "$(roles)" = 0
+          if psql_as 'select 1' 2>err.txt; then echo "a revoked database login still works"; exit 1; fi
+          grep -q 'does not exist\|authentication failed' err.txt
+
+          # Fail over: delete the active node. Another takes over, the
+          # deleted pod comes back unsealed by itself and rejoins as a voter,
+          # and External Secrets still reads through the store.
+          active=$(kubectl -n openbao get pod -l openbao-active=true -o jsonpath='{.items[0].metadata.name}')
+          kubectl -n openbao delete pod "$active"
+          kubectl -n openbao wait pod "$active" --for=condition=Ready --timeout=180s
+          for i in $(seq 1 30); do [ "$(voters)" = 3 ] && break; sleep 5; done
+          test "$(voters)" = 3
+          kubectl -n openbao get pods -L openbao-active
+          kubectl -n monitoring annotate externalsecret grafana-admin force-sync="$(date +%s)" --overwrite
+          sleep 10
+          kubectl -n monitoring get externalsecret grafana-admin \
+            -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' | grep -qx True
+
+          # The NetworkPolicy: a pod in another namespace gets no connection.
+          if kubectl run np-test -n default --image=curlimages/curl:8.11.1 --restart=Never --rm -i --quiet \
+               --overrides='{"spec":{"containers":[{"name":"np-test","image":"curlimages/curl:8.11.1","args":["-sS","-m","5","http://openbao.openbao.svc:8200/v1/sys/health"],"resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}}]}}'; then
+            echo "a pod in the default namespace reached OpenBao"; exit 1
+          fi
+
       - name: Backup and restore drill
         # The point of a backup is the restore. Back up a namespace through
         # Velero to SeaweedFS with the velero CLI, delete it, restore it, and
@@ -318,6 +390,9 @@ jobs:
           kubectl -n demo get pods,rollout,analysisrun,cluster,backup -o wide || true
           kubectl -n demo describe pods || true
           kubectl -n backup logs deploy/velero -c velero --tail=100 || true
+          kubectl -n openbao get pods -L openbao-active || true
+          kubectl -n openbao logs openbao-0 --tail=100 | grep -v '^{' || true
+          kubectl get clustersecretstore,externalsecret -A || true
 
   rancher:
     # The Rancher add-on, in its own job next to e2e instead of inside it: the
@@ -366,7 +441,7 @@ jobs:
           providers=$(curl -fsS http://rancher.localhost/v3-public/authProviders)
           redirect=$(jq -er '.data[] | select(.id == "keycloakoidc") | .redirectUrl' <<<"$providers")
 
-          secret() { kubectl -n platform-secrets get secret sso-users -o jsonpath="{.data.$1}" | base64 -d; }
+          secret() { scripts/bao.sh kv get -field="$1" platform/sso-users; }
           # $1 user, $2 password. Prints a Rancher API token for that user.
           rancher_login() {
             local out final code

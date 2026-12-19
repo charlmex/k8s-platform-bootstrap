@@ -1,7 +1,8 @@
 # Platform alerts, on top of the Kubernetes alerts kube-prometheus-stack ships.
 # Each one is something this platform promises: apps converge to git, policy
 # enforcement is up, nothing critical and fixable runs unpatched, logs arrive,
-# backups run, single sign-on is up.
+# backups run, single sign-on is up, the secret manager is unsealed and has
+# quorum.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -137,3 +138,64 @@ spec:
             description: >-
               kubectl -n identity logs deploy/oauth2-proxy. It exits when it
               can't reach Keycloak's issuer at start.
+
+    - name: secrets
+      # OpenBao on dev (values/openbao.yaml). Three Raft nodes tolerate one
+      # down; at two down there is no quorum, so no reads or writes, and
+      # External Secrets stops refreshing (existing Secrets keep working).
+      rules:
+        - alert: OpenBaoSealed
+          # The static seal should unseal a node as it starts. Sealed means
+          # it can't read its key (openbao-unseal Secret) or its storage.
+          expr: vault_core_unsealed{namespace="openbao"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "OpenBao {{ $labels.pod }} is sealed"
+            description: >-
+              kubectl -n openbao logs {{ $labels.pod }}; look for seal errors.
+              docs/openbao.md has the runbook.
+        - alert: OpenBaoQuorumAtRisk
+          # Fewer than two ready pods (ready = unsealed). From
+          # kube-state-metrics, so it also fires when no pod answers scrapes,
+          # and stays silent on clusters without OpenBao (staging, prod).
+          expr: kube_statefulset_status_replicas_ready{namespace="openbao", statefulset="openbao"} < 2
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: OpenBao has fewer than two unsealed nodes; one more failure stops all secret reads
+            description: >-
+              kubectl -n openbao get pods; scripts/bao.sh operator raft list-peers.
+        - alert: OpenBaoNoLeader
+          expr: max(vault_core_active{namespace="openbao"}) < 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: No OpenBao node is active; requests fail
+            description: >-
+              Raft can't elect a leader. kubectl -n openbao logs openbao-0 |
+              grep storage.raft
+        - alert: OpenBaoRaftUnhealthy
+          # Autopilot, on the leader: a peer is failed or too far behind.
+          expr: max(vault_autopilot_healthy{namespace="openbao"}) == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: OpenBao's Raft cluster is unhealthy (a peer is down or lagging)
+            description: >-
+              scripts/bao.sh operator raft autopilot state
+        - alert: OpenBaoAuditFailing
+          # OpenBao refuses every request it can't write to an audit device,
+          # so this is an outage, not only a gap in the log.
+          expr: sum(increase(vault_audit_log_request_failure{namespace="openbao"}[5m])) > 0
+          for: 0m
+          labels:
+            severity: critical
+          annotations:
+            summary: OpenBao failed to write audit log entries
+            description: >-
+              kubectl -n openbao logs openbao-0 | grep -i audit

@@ -1,0 +1,177 @@
+# Overrides for the upstream openbao chart.
+# Defaults: https://github.com/openbao/openbao-helm/blob/main/charts/openbao/values.yaml
+#
+# OpenBao is the dev cluster's secret manager: the "platform" ClusterSecretStore
+# reads from it (base/secrets/stores/openbao), and tenants get short-lived
+# Postgres logins from it. Three nodes with integrated Raft storage, unsealed
+# by a static key and configured by self-initialization, so a new cluster
+# comes up ready with nobody running `bao operator init`. Why OpenBao and how
+# it fits: docs/openbao.md and ADR-0010 in the platform-engineering-handbook.
+
+global:
+  # TLS ends at nothing yet: plaintext HTTP inside the cluster, with a
+  # NetworkPolicy deciding who may connect (below). Next step: a cert-manager
+  # certificate, once cert-manager runs before OpenBao in the waves.
+  tlsDisable: true
+
+injector:
+  # Workloads get secrets through External Secrets, not the agent injector.
+  enabled: false
+
+server:
+  # The image is the chart's default (quay.io/openbao/openbao at the chart's
+  # appVersion), so a chart bump from Renovate is also the OpenBao upgrade.
+
+  # Raft's node ID is the pod name, so `bao operator raft list-peers` reads
+  # openbao-0, openbao-1, openbao-2.
+  ha:
+    enabled: true
+    replicas: 3
+    raft:
+      enabled: true
+      setNodeId: true
+      config: |
+        ui = true
+
+        listener "tcp" {
+          tls_disable     = 1
+          address         = "[::]:8200"
+          cluster_address = "[::]:8201"
+          # Prometheus scrapes /v1/sys/metrics without a token
+          # (base/observability/servicemonitors.yaml).
+          telemetry {
+            unauthenticated_metrics_access = true
+          }
+        }
+
+        # Integrated storage. A new pod joins whichever peer answers; only
+        # openbao-0 may initialize a cluster (base/openbao/init-args.sh).
+        storage "raft" {
+          path = "/openbao/data"
+          retry_join {
+            leader_api_addr = "http://openbao-0.openbao-internal:8200"
+          }
+          retry_join {
+            leader_api_addr = "http://openbao-1.openbao-internal:8200"
+          }
+          retry_join {
+            leader_api_addr = "http://openbao-2.openbao-internal:8200"
+          }
+        }
+
+        # Auto-unseal with a 32-byte key that scripts/kind-up.sh generates
+        # into the openbao-unseal Secret; it never leaves the cluster. A pod
+        # that restarts unseals itself. On a cloud cluster this would be the
+        # cloud KMS instead (seal "awskms"), so that the key protecting
+        # OpenBao is not stored next to it.
+        seal "static" {
+          current_key_id = "dev-1"
+          current_key    = "file:///openbao/unseal/key"
+        }
+
+        # Every request and response, as one JSON line on stdout, with
+        # secret values HMAC'd. Alloy ships it to Loki like any other log:
+        # {namespace="openbao"} |= "\"type\":\"response\"" in Grafana.
+        # Declared here rather than through the API, so it can't be turned
+        # off without a change in git.
+        audit "file" "stdout" {
+          description = "Every request and response, as JSON on stdout"
+          options {
+            file_path = "stdout"
+          }
+        }
+
+        telemetry {
+          prometheus_retention_time = "30s"
+          disable_hostname          = true
+        }
+
+        service_registration "kubernetes" {}
+
+  # Adds base/openbao/init.hcl on openbao-0 of a new cluster only. The chart
+  # puts this at the end of the server command, which runs in a shell.
+  extraArgs: "$(sh /openbao/selfinit/init-args.sh)"
+
+  # On kind there is one node; the default anti-affinity would leave two
+  # pods Pending. A real cluster keeps it, one OpenBao per node.
+  affinity: ""
+
+  # Fresh, small volumes per pod (local-path on kind).
+  dataStorage:
+    size: 1Gi
+
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+  statefulSet:
+    securityContext:
+      pod:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      container:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+
+  volumes:
+    # The unseal key (scripts/kind-up.sh).
+    - name: unseal
+      secret:
+        secretName: openbao-unseal
+        defaultMode: 0400
+    # Self-initialization, policies and SQL (base/openbao).
+    - name: selfinit
+      configMap:
+        name: openbao-selfinit
+    # The server command writes its rendered config to /tmp.
+    - name: tmp
+      emptyDir:
+        medium: Memory
+        sizeLimit: 8Mi
+  volumeMounts:
+    - name: unseal
+      mountPath: /openbao/unseal
+      readOnly: true
+    - name: selfinit
+      mountPath: /openbao/selfinit
+      readOnly: true
+    - name: tmp
+      mountPath: /tmp
+
+  # Who may talk to OpenBao. The API (8200): External Secrets, which makes
+  # every call for the platform store and the tenants' stores; Prometheus;
+  # and the other OpenBao pods. Raft (8201): only the other OpenBao pods.
+  # Everything else in the cluster, tenant pods included, gets no connection
+  # at all.
+  networkPolicy:
+    enabled: true
+    ingress:
+      - from:
+          - namespaceSelector:
+              matchExpressions:
+                - key: kubernetes.io/metadata.name
+                  operator: In
+                  values: [external-secrets, monitoring]
+        ports:
+          - {port: 8200, protocol: TCP}
+      - from:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: openbao
+        ports:
+          - {port: 8200, protocol: TCP}
+          - {port: 8201, protocol: TCP}
+
+ui:
+  # The UI is served by the server on 8200 (no route yet: logging in needs a
+  # token, and human logins through Keycloak are the next step).
+  enabled: false

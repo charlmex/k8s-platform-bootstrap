@@ -16,7 +16,7 @@ step-by-step learning paths linked along the way.
   - [1. The cluster](#1-the-cluster)
   - [2. GitOps: ArgoCD, one ApplicationSet, sync waves](#2-gitops-argocd-one-applicationset-sync-waves)
   - [3. Ingress: Traefik](#3-ingress-traefik)
-  - [4. Secrets: External Secrets](#4-secrets-external-secrets)
+  - [4. Secrets: External Secrets and OpenBao](#4-secrets-external-secrets-and-openbao)
   - [5. Single sign-on: Keycloak and oauth2-proxy](#5-single-sign-on-keycloak-and-oauth2-proxy)
   - [6. Cluster management: Rancher (add-on)](#6-cluster-management-rancher-add-on)
   - [7. Tenants: where teams deploy](#7-tenants-where-teams-deploy)
@@ -52,11 +52,11 @@ To run this platform locally and check each stage, see
 flowchart TB
   script["scripts/kind-up.sh"] --> kind["1. kind cluster<br/>bootstrap/kind-config.yaml"]
   script --> argocd["2. ArgoCD<br/>bootstrap/argocd/"]
-  script --> seed["3. Seed dev secret store<br/>platform-secrets namespace"]
+  script --> seed["3. OpenBao unseal key<br/>openbao namespace"]
   script --> root["4. Register cluster as dev, apply root app<br/>bootstrap/root-app.yaml"]
   root --> appset["platform ApplicationSet<br/>bootstrap/platform-appset.yaml"]
   appset --> app["platform-dev app of apps<br/>platform/ chart + envs/dev.yaml"]
-  app --> waves["One Application per component<br/>in sync waves -2 to 3"]
+  app --> waves["One Application per component<br/>in sync waves -3 to 4"]
 ```
 
 The waves, from `platform/values.yaml`. Each wave waits for the previous one
@@ -64,12 +64,14 @@ to be Healthy, not just applied:
 
 | Wave | Components | Why here |
 |---|---|---|
-| -2 | External Secrets | Later charts read Secrets it creates |
+| -3 | OpenBao's config | Its pods mount it |
+| -2 | OpenBao, External Secrets | Later charts read the Secrets they create |
 | -1 | secret store, Traefik, Kyverno, Keycloak realm | CRD providers and the realm Keycloak imports |
 | 0 | kube-prometheus-stack, Keycloak, ArgoCD's OIDC secret, SeaweedFS | Need the CRDs from wave -1 |
 | 1 | Trivy, Loki, platform alerts, Velero, cert-manager, CloudNativePG, Argo Rollouts, oauth2-proxy, Kyverno policies, IngressRoutes, Rancher (add-on) | Need ServiceMonitor, IngressRoute or policy CRDs, or Keycloak running |
 | 2 | Alloy, Barman Cloud plugin, demo tenant onboarding, Rancher config | Need Loki, cert-manager, or Rancher up |
 | 3 | demo-app | Needs its namespace, Postgres and Rollouts |
+| 4 | demo team's database logins | OpenBao creates them in demo-app's database |
 
 ## The components
 
@@ -121,19 +123,26 @@ Each section follows the same shape: **what** it does, **why** this choice,
 - **Where:** `values/traefik.yaml`, `values/<env>/traefik.yaml`,
   `base/networking/`.
 
-### 4. Secrets: External Secrets
+### 4. Secrets: External Secrets and OpenBao
 
 - **What:** every Secret the platform needs is declared in git as an
   `ExternalSecret`. External Secrets Operator fetches the values from a store
-  called `platform`.
+  called `platform`. On dev that store is OpenBao: three Raft nodes that unseal
+  themselves, configure themselves from git on first start and generate every
+  secret value themselves. Tenants get one-hour Postgres users from it.
 - **Why:** nothing secret is ever committed, but you can still see in git which
-  secrets exist and who uses them. On dev the store is the locked-down
-  `platform-secrets` namespace, filled with random values by `kind-up.sh`, so it
-  needs no cloud account. Staging and prod point the same store name at AWS
-  Secrets Manager through IRSA, with no AWS keys anywhere.
+  secrets exist and who uses them. OpenBao gives dev a real secret manager with
+  per-consumer policies, an audit log and dynamic credentials, without a cloud
+  account. Staging and prod point the same store name at AWS Secrets Manager
+  through IRSA, with no AWS keys anywhere.
 - **Where:** `base/secrets/` (ExternalSecrets, and one store per backend),
-  `base/secrets/README.md`.
-- **Learn:** [ADR-0004](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0004-secrets-with-external-secrets-operator.md).
+  `values/openbao.yaml`, `base/openbao/` (self-initialization, policies,
+  database SQL), `scripts/bao.sh`, [openbao.md](openbao.md).
+- **Learn:** [ADR-0004](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0004-secrets-with-external-secrets-operator.md),
+  [ADR-0010](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0010-openbao-as-the-secret-manager.md),
+  [OpenBao: self-initialization split the Raft cluster](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/troubleshooting/openbao-self-init-split-raft-cluster.md),
+  OpenBao's [self-initialization](https://openbao.org/docs/configuration/self-init/)
+  and [database engine](https://openbao.org/docs/secrets/databases/postgresql/) docs.
 
 ### 5. Single sign-on: Keycloak and oauth2-proxy
 
@@ -231,8 +240,8 @@ Each section follows the same shape: **what** it does, **why** this choice,
 
 ### 11. Backups: Velero and SeaweedFS
 
-- **What:** Velero backs up what git can't recreate (secret store contents,
-  volumes, anything made by hand) every night. On dev it writes to SeaweedFS
+- **What:** Velero backs up what git can't recreate (volumes, anything made by
+  hand) every night. On dev it writes to SeaweedFS
   in the cluster, on staging and prod to object storage in another region.
 - **Why:** a backup you haven't restored is a guess, so CI runs a
   backup-delete-restore drill on every PR. SeaweedFS instead of MinIO because
@@ -253,7 +262,7 @@ Not one component, but choices across all of them:
 - Every container has requests and limits, enforced by Kyverno, with patches
   where upstream sets none (`bootstrap/argocd/resources.yaml`).
 - No insecure Traefik API, no secrets in git, only signed images of our own.
-- Falco, Vault and Longhorn are listed in `platform/values.yaml` but off,
+- Falco and Longhorn are listed in `platform/values.yaml` but off,
   because each needs something a laptop kind cluster lacks.
 
 ### 13. CI and upgrades

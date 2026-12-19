@@ -43,45 +43,17 @@ kubectl -n argocd rollout status deploy/argocd-repo-server --timeout=5m
 kubectl -n argocd rollout status deploy/argocd-server --timeout=5m
 kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=5m
 
-echo "==> Seeding the dev secret store (random values, never in git)"
-# On dev the "secret manager" is the platform-secrets namespace; External
-# Secrets copies from it into the namespaces that need each secret (see
-# base/secrets). On staging and prod these values live in AWS Secrets Manager.
-kubectl create namespace platform-secrets --dry-run=client -o yaml | kubectl apply -f -
-if ! kubectl -n platform-secrets get secret grafana-admin >/dev/null 2>&1; then
-  kubectl -n platform-secrets create secret generic grafana-admin \
-    --from-literal=admin-user=admin \
-    --from-literal=admin-password="$(openssl rand -base64 24)"
-fi
-# Single sign-on: Keycloak's bootstrap admin, the OIDC client secrets and the
-# demo users' passwords (base/secrets/externalsecrets/identity.yaml).
-if ! kubectl -n platform-secrets get secret keycloak-admin >/dev/null 2>&1; then
-  kubectl -n platform-secrets create secret generic keycloak-admin \
-    --from-literal=username=admin \
-    --from-literal=password="$(openssl rand -base64 24)"
-fi
-if ! kubectl -n platform-secrets get secret sso-clients >/dev/null 2>&1; then
-  kubectl -n platform-secrets create secret generic sso-clients \
-    --from-literal=argocd="$(openssl rand -hex 24)" \
-    --from-literal=grafana="$(openssl rand -hex 24)" \
-    --from-literal=oauth2-proxy="$(openssl rand -hex 24)" \
-    --from-literal=oauth2-proxy-cookie="$(openssl rand -hex 16)" \
-    --from-literal=rancher="$(openssl rand -hex 24)"
-fi
-# Clusters created before Rancher's client existed: add its secret.
-if [[ -z "$(kubectl -n platform-secrets get secret sso-clients -o jsonpath='{.data.rancher}')" ]]; then
-  kubectl -n platform-secrets patch secret sso-clients --type merge \
-    -p "{\"stringData\":{\"rancher\":\"$(openssl rand -hex 24)\"}}"
-fi
-if ! kubectl -n platform-secrets get secret sso-users >/dev/null 2>&1; then
-  kubectl -n platform-secrets create secret generic sso-users \
-    --from-literal=platform-admin="$(openssl rand -base64 18)" \
-    --from-literal=developer="$(openssl rand -base64 18)"
-fi
-if ! kubectl -n platform-secrets get secret backup-s3 >/dev/null 2>&1; then
-  kubectl -n platform-secrets create secret generic backup-s3 \
-    --from-literal=access_key="$(openssl rand -hex 10)" \
-    --from-literal=secret_key="$(openssl rand -base64 30)"
+echo "==> Creating OpenBao's unseal key (random, never in git)"
+# OpenBao (values/openbao.yaml) unseals itself with this 32-byte key, and
+# generates every other secret itself on first start (base/openbao/init.hcl),
+# so this is the only secret anything outside OpenBao creates. Keep it: a new
+# key can't unseal existing data. On a cloud cluster a KMS key replaces it.
+kubectl create namespace openbao --dry-run=client -o yaml | kubectl apply -f -
+if ! kubectl -n openbao get secret openbao-unseal >/dev/null 2>&1; then
+  keyfile=$(mktemp)
+  openssl rand -out "$keyfile" 32
+  kubectl -n openbao create secret generic openbao-unseal --from-file=key="$keyfile"
+  rm -f "$keyfile"
 fi
 
 echo "==> Applying the ArgoCD projects"
@@ -132,9 +104,10 @@ ArgoCD is syncing. Watch it with:
   kubectl -n argocd get applications -w
   scripts/wait-for-apps.sh
 
-Once it's synced, log in with Keycloak (every URL and login: docs/accessing-the-platform.md):
-  platform-admin  kubectl -n platform-secrets get secret sso-users -o jsonpath='{.data.platform-admin}' | base64 -d
-  developer       kubectl -n platform-secrets get secret sso-users -o jsonpath='{.data.developer}' | base64 -d
+Once it's synced, log in with Keycloak (every URL and login: docs/accessing-the-platform.md).
+The passwords are in OpenBao:
+  platform-admin  scripts/bao.sh kv get -field=platform-admin platform/sso-users
+  developer       scripts/bao.sh kv get -field=developer platform/sso-users
 
   ArgoCD        http://argocd.localhost        "Log in via Keycloak"
   Grafana       http://grafana.localhost       "Sign in with Keycloak"

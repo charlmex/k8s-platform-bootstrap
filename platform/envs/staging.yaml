@@ -21,6 +21,15 @@ components:
     enabled: false
   demo-app:
     enabled: false
+  tenant-demo-db-logins:
+    enabled: false
+  # Secrets come from AWS Secrets Manager (base/secrets/stores/aws), so no
+  # OpenBao here. Moving this cluster to OpenBao would mean an awskms seal
+  # instead of the static key, and TLS on its listener (docs/openbao.md).
+  openbao-config:
+    enabled: false
+  openbao:
+    enabled: false
   secrets:
     path: base/secrets/stores/aws
   ingress-routes:

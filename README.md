@@ -24,7 +24,7 @@ flowchart LR
   subgraph each["Every cluster gets"]
     direction TB
     edge["Traefik ingress<br/>Keycloak SSO + oauth2-proxy"]
-    sec["Kyverno policies + image signatures<br/>Trivy, External Secrets"]
+    sec["Kyverno policies + image signatures<br/>Trivy, External Secrets + OpenBao"]
     obs["Prometheus, Alertmanager, Grafana<br/>Loki + Alloy"]
     data["CloudNativePG + Barman backups<br/>Velero, Argo Rollouts"]
   end
@@ -42,7 +42,7 @@ flowchart LR
 | Identity | One Keycloak realm as code, OIDC for ArgoCD and Grafana, oauth2-proxy for the rest | [ADR-0002 Keycloak realm design](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0002-keycloak-realm-design.md) |
 | Cluster management (add-on) | Rancher on the hub, logging in with the same Keycloak realm; teams create namespaces in their Rancher Project, ArgoCD deploys into them | [ADR-0008 Rancher next to ArgoCD](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0008-rancher-for-cluster-access-next-to-argocd.md), [docs/rancher.md](docs/rancher.md) |
 | Multi-tenancy | Locked-down AppProjects, a tenant onboarding folder per team | [ADR-0003 Tenant isolation](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0003-tenant-isolation-with-argocd-appprojects.md), [docs/tenants.md](docs/tenants.md) |
-| Secrets | Every secret declared as an ExternalSecret, none stored in git | [ADR-0004 External Secrets](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0004-secrets-with-external-secrets-operator.md) |
+| Secrets | Every secret declared as an ExternalSecret, none stored in git. On dev they live in OpenBao: 3 Raft nodes, auto-unsealed, configured from git on first start, Kubernetes auth with one policy per consumer, an audit log in Loki, and 1-hour Postgres logins for tenants | [ADR-0004 External Secrets](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0004-secrets-with-external-secrets-operator.md), [ADR-0010 OpenBao](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0010-openbao-as-the-secret-manager.md), [docs/openbao.md](docs/openbao.md) |
 | Supply chain | Kyverno admits our images only if CI signed them (cosign keyless) | [ADR-0005 Keyless signature verification](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0005-keyless-image-signature-verification.md) |
 | Recovery | Velero nightly backups with a restore drill in CI, Postgres PITR | [ADR-0006 Velero and a restore drill](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0006-backups-with-velero-and-a-restore-drill.md) |
 | Testing | The whole platform deployed to kind on every PR | [Lesson: deploy the whole platform in CI](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/lessons-learned/deploy-the-whole-platform-in-ci.md) |
@@ -65,6 +65,7 @@ Every environment gets:
 
 | Component | What it does | Chart (pinned) |
 |---|---|---|
+| OpenBao | The secret store on dev: 3-node Raft cluster, static-key auto-unseal, self-initialized from `base/openbao`, audit log to stdout ([docs/openbao.md](docs/openbao.md)). Staging and prod use AWS Secrets Manager | `openbao/openbao` 0.30.9 (OpenBao 2.7.4) |
 | External Secrets | Turns ExternalSecrets in git into Secrets, values from a secret store | `external-secrets/external-secrets` 2.15.0 |
 | Traefik | Ingress controller | `traefik/traefik` 43.0.1 |
 | Kyverno | Admission policy engine | `kyverno/kyverno` 3.9.2 |
@@ -85,9 +86,9 @@ Every environment gets:
 
 **Add-on: Rancher.** `RANCHER=1 scripts/kind-up.sh` adds Rancher (`rancher/rancher` 2.16.0, about 1.5 GB more) at http://rancher.localhost, with Keycloak login, `platform-admins` as Rancher admins and developers starting with no access until a Project grants it. It runs only on clusters labelled `addons.platform.charlmex.io/rancher=true`, and has its own CI job. See [docs/rancher.md](docs/rancher.md).
 
-Falco, Vault and Longhorn are in the component list in `platform/values.yaml` but disabled, because each needs something a laptop kind cluster does not have (see the comment on each). An environment turns one on with `enabled: true` in its `platform/envs/<env>.yaml`.
+Falco and Longhorn are in the component list in `platform/values.yaml` but disabled, because each needs something a laptop kind cluster does not have (see the comment on each). An environment turns one on with `enabled: true` in its `platform/envs/<env>.yaml`.
 
-Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets), real Keycloak logins to every UI with the right roles, the example tenant end to end (signed image, Postgres backup, canary analysis catching a failing pod), and a Velero backup-delete-restore drill before the check goes green. A second job, in parallel, deploys the lite profile with the Rancher add-on and logs in to Rancher through Keycloak as both demo users, checking each one's role.
+Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets), real Keycloak logins to every UI with the right roles, OpenBao (one Raft cluster of three voters, External Secrets refused anything outside its policy and the refusal found in the audit log, a tenant's database login revoked and refused, the active node failing over and coming back unsealed, a pod outside the allowed namespaces unable to connect), the example tenant end to end (signed image, Postgres backup, canary analysis catching a failing pod), and a Velero backup-delete-restore drill before the check goes green. A second job, in parallel, deploys the lite profile with the Rancher add-on and logs in to Rancher through Keycloak as both demo users, checking each one's role.
 
 ## Repository layout
 
@@ -106,6 +107,7 @@ values/
   <env>/<chart>.yaml      per-environment values (optional)
 base/
   identity/                           Keycloak realm as code + ArgoCD's OIDC secret
+  openbao/                            OpenBao's self-initialization, policies and database SQL
   rancher/                            Rancher add-on: Keycloak login, admin binding, default role, route
   tenants/<team>/                     a team's onboarding: namespace, quota, the secrets it may use
   backup/                             the SeaweedFS buckets for Velero and Postgres
@@ -113,7 +115,7 @@ base/
   networking/ingressroute-overlays/   staging and prod: own domain, HTTPS, only ArgoCD and Grafana
   observability/                      platform alert rules + ServiceMonitors for ArgoCD and Kyverno
   security/kyverno-policies/          policies + `kyverno test` fixtures in tests/
-  secrets/                            ExternalSecrets + the secret store per environment
+  secrets/                            ExternalSecrets + the secret store per environment (OpenBao on dev, AWS on staging/prod)
   rbac/
 docs/
   how-its-built.md        every component: what it does, why, where it lives, and tutorials to learn it
@@ -123,11 +125,13 @@ docs/
   signing-images.md       how CI signs images so verify-image-signatures admits them
   backup-and-restore.md   what Velero protects, the restore drill, full cluster loss
   rancher.md              the Rancher add-on: turning it on, logging in, how it fits with ArgoCD
+  openbao.md              the secret manager: how it comes up, who can read what, database logins, audit, runbook
 apps/
   demo-app/               example tenant workload: Go notes API on Postgres, released and signed by .github/workflows/demo-app.yaml
     deploy/               its manifests: Postgres cluster + backups, Rollout + analysis, SLO rules, dashboard
 scripts/
   kind-up.sh              create cluster, install ArgoCD, register it as dev, apply root
+  bao.sh                  the bao CLI as OpenBao's operator, through kubectl (no port-forward, no token to keep)
   wait-for-apps.sh        block until every Application is Synced + Healthy
   install-tools.sh        velero + argocd CLIs at the platform's versions
   sso-login.py            log in through Keycloak like a browser (CI's SSO checks)
@@ -157,7 +161,9 @@ Platform tools like Kyverno, Traefik and the Prometheus Operator install cluster
 
 **Server-side apply.** kube-prometheus-stack and Kyverno ship CRDs too large for the `last-applied-configuration` annotation, so every chart app syncs with `ServerSideApply=true`.
 
-**No secrets in git, but every secret declared in git.** `base/secrets/externalsecrets/` lists each Secret the platform needs as an `ExternalSecret`; External Secrets Operator fetches the values from the `platform` ClusterSecretStore. On dev that store is a locked-down `platform-secrets` namespace that `scripts/kind-up.sh` fills with generated values, so it works with no cloud account; staging and prod point the same store name at AWS Secrets Manager through IRSA, so no AWS keys exist anywhere. Swapping the backend (Vault, GCP, Azure) changes one file per environment and none of the ExternalSecrets. The Grafana admin password is the first secret handled this way; the chart's default would be a fixed password committed in values.
+**No secrets in git, but every secret declared in git.** `base/secrets/externalsecrets/` lists each Secret the platform needs as an `ExternalSecret`; External Secrets Operator fetches the values from the `platform` ClusterSecretStore. Staging and prod point that store at AWS Secrets Manager through IRSA, so no AWS keys exist anywhere. On dev it points at OpenBao, running in the cluster, which generated every value itself the first time it started: no script, CI job or person ever handles one. External Secrets logs in to OpenBao with its ServiceAccount and may read the platform's secrets and nothing else; a tenant gets its own role that can only create short-lived users in its own database. Swapping the backend changes one store file per environment and none of the ExternalSecrets.
+
+**A secret manager that sets itself up.** OpenBao runs as three Raft nodes that unseal themselves with a static key and configure themselves from `base/openbao/init.hcl` on first start (mounts, Kubernetes auth, policies, roles, generated secrets), so there is no `bao operator init`, no root token and no unseal keys to hand around. Only `openbao-0` may initialize, and only if it finds no peer: with the config on every pod, the other two each started a cluster of their own instead of joining. Every request is in an audit log that ends up in Loki, and a NetworkPolicy lets only External Secrets and Prometheus connect. [docs/openbao.md](docs/openbao.md)
 
 **Only CI-signed images of our own.** `verify-image-signatures` (a Kyverno `ImageValidatingPolicy`) admits images from `ghcr.io/charlmex/` only with a cosign keyless signature from a GitHub Actions workflow in a charlmex repo, on main, master or a tag, checked against the Rekor transparency log. There is no signing key to leak; a tag pushed from a laptop or a feature branch is refused; and admitted images are pinned to their digest. It fails closed: if the signature can't be checked, the Pod isn't admitted. Upstream images are covered by pinned charts and Trivy instead. [docs/signing-images.md](docs/signing-images.md) has the CI side.
 
@@ -165,7 +171,7 @@ Platform tools like Kyverno, Traefik and the Prometheus Operator install cluster
 
 **Every app is fenced in by an AppProject.** ArgoCD's `default` project allows any repo, any namespace and any cluster-scoped kind, so it is emptied. Platform apps use the `platform` project in `bootstrap/projects.yaml`, which only allows the Helm repos of the pinned charts, only the platform namespaces, and an explicit list of cluster-scoped kinds (CRDs, ClusterRoles, webhooks, IngressClass, ValidatingPolicy...). A chart upgrade that suddenly wants a new cluster-scoped kind, or a PR that points an app at an unknown repo, fails the sync instead of slipping through. The root app, the ApplicationSet and the `platform-<env>` apps it generates use a separate `bootstrap` project that can only manage Applications, ApplicationSets and AppProjects in `argocd`. Platform apps may deploy to any registered cluster, but only into the platform namespaces.
 
-**Backups are tested, not assumed.** Velero backs up what git can't recreate (secret store contents, volumes, anything made by hand) every night, to SeaweedFS in the cluster on dev and to another region on staging and prod. CI runs a restore drill on every PR: back up a namespace, delete it, restore it, check the data, print the time it took. SeaweedFS rather than MinIO because MinIO's community edition is in maintenance mode. [docs/backup-and-restore.md](docs/backup-and-restore.md) has the drill and the full-cluster-loss runbook.
+**Backups are tested, not assumed.** Velero backs up what git can't recreate (volumes, anything made by hand) every night, to SeaweedFS in the cluster on dev and to another region on staging and prod. CI runs a restore drill on every PR: back up a namespace, delete it, restore it, check the data, print the time it took. SeaweedFS rather than MinIO because MinIO's community edition is in maintenance mode. [docs/backup-and-restore.md](docs/backup-and-restore.md) has the drill and the full-cluster-loss runbook.
 
 **Dependency bumps arrive as PRs.** Renovate watches the chart versions in `platform/values.yaml` (and any per-environment overrides), the ArgoCD and kind node versions in `bootstrap/`, the GitHub Actions (pinned by digest) and the CLI versions in CI. Each bump is a PR that CI renders, validates and deploys to kind, so upgrading is reviewing a green PR and reading the changelog. The kind binary and node image are grouped, as are the Kyverno chart and CLI, because each pair has to move together.
 
@@ -204,7 +210,7 @@ scripts/kind-up.sh             # or PROFILE=lite scripts/kind-up.sh on a small m
 scripts/wait-for-apps.sh
 ```
 
-Then open any of these and log in with Keycloak as `platform-admin` (password: `kubectl -n platform-secrets get secret sso-users -o jsonpath='{.data.platform-admin}' | base64 -d`):
+Then open any of these and log in with Keycloak as `platform-admin` (password: `scripts/bao.sh kv get -field=platform-admin platform/sso-users`):
 
 | What | URL |
 |---|---|

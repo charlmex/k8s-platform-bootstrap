@@ -31,3 +31,26 @@ spec:
       app.kubernetes.io/part-of: kyverno
   endpoints:
     - port: metrics-port
+---
+# OpenBao (wave -2) is up before the Prometheus Operator CRDs exist. Every
+# node, not only the active one: each reports whether it is unsealed, and the
+# leader reports Raft health (autopilot). /v1/sys/metrics needs no token
+# (telemetry.unauthenticated_metrics_access in values/openbao.yaml), and the
+# NetworkPolicy lets the monitoring namespace in.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: openbao
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [openbao]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+      component: server
+  podMetricsEndpoints:
+    - port: http
+      path: /v1/sys/metrics
+      params:
+        format: [prometheus]

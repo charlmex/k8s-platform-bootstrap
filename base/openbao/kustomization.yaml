@@ -1,0 +1,23 @@
+# What OpenBao starts with, next to the chart (values/openbao.yaml): its
+# self-initialization, the policies it loads, and the SQL it runs to create
+# database users, all as files a reviewer can read. Synced before the chart
+# (wave -3), because the pods mount the ConfigMap.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - admin.yaml
+generatorOptions:
+  # init.hcl runs once, on a new cluster, so a change must not roll the pods.
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: openbao-selfinit
+    namespace: openbao
+    files:
+      - init.hcl
+      - init-args.sh
+      - policy-external-secrets.hcl=policies/external-secrets.hcl
+      - policy-tenant-demo.hcl=policies/tenant-demo.hcl
+      - policy-operator.hcl=policies/operator.hcl
+      - demo-app-create.sql=database/demo-app-create.sql
+      - demo-app-revoke.sql=database/demo-app-revoke.sql

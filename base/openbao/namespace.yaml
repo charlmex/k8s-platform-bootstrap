@@ -1,0 +1,9 @@
+# scripts/kind-up.sh creates the namespace first, to put the unseal key in it
+# before OpenBao starts. Never pruned: deleting it would delete the Raft
+# volumes, which is every secret on the cluster.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openbao
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
