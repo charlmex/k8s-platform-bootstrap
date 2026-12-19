@@ -308,7 +308,11 @@ jobs:
           }
           test "$(psql_as 'select current_user')" = app
           # Revoking it ends the login: the user is gone and can't log in again.
-          bao lease revoke -prefix database/creds/demo-app
+          # -sync waits for OpenBao to drop the user and prints the error if
+          # it couldn't (the default only queues it, and a failure was silent:
+          # PR 24's first run). A revoke can fail once on a stale database
+          # connection, so it gets a few tries, as OpenBao itself would.
+          for i in 1 2 3 4 5; do bao lease revoke -sync -prefix database/creds/demo-app && break; sleep 5; done
           roles() { kubectl -n demo exec "$db_pod" -c postgres -- psql -tAc "select count(*) from pg_roles where rolname = '$user'"; }
           for i in $(seq 1 12); do [ "$(roles)" = 0 ] && break; sleep 5; done
           test "$(roles)" = 0
@@ -428,6 +432,9 @@ jobs:
           kubectl get events -A --sort-by=.lastTimestamp | tail -50 || true
           kubectl -n backup get bsl,backups,restores -o wide || true
           kubectl -n demo get pods,rollout,analysisrun,cluster,backup -o wide || true
+          # OpenBao's own log lines, without the audit log.
+          kubectl -n openbao logs -l app.kubernetes.io/name=openbao --tail=-1 --prefix | grep -v '"type":"re' | tail -100 || true
+          kubectl -n openbao logs job/openbao-oidc-setup --tail=50 || true
           kubectl -n demo describe pods || true
           kubectl -n backup logs deploy/velero -c velero --tail=100 || true
           kubectl -n openbao get pods -L openbao-active || true
