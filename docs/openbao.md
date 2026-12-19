@@ -133,10 +133,15 @@ engine creates a Postgres user per request:
   `app` on login, so the tables it creates are owned by `app` and survive it.
 - When the lease ends (expiry, or `bao lease revoke`), OpenBao ends that user's
   sessions and drops it.
-- The `openbao` Postgres role that does this is created by CloudNativePG from a
-  password OpenBao generated (`demo-db-openbao`), with `ADMIN` on `app` granted
-  once at bootstrap. It can create users that act as `app`, and nothing above
-  that.
+- OpenBao logs in as `openbao`, a role CloudNativePG manages with a password
+  OpenBao generated (`demo-db-openbao`). It creates and drops the users as
+  `openbao_users` (`SET LOCAL ROLE`), a role set up once at bootstrap with
+  `CREATEROLE` and `ADMIN` on `app`, so it can make users that act as `app`
+  and nothing above that. The detour matters: Postgres gives the creator
+  `ADMIN` on each new user, which dropping it needs, and CloudNativePG revokes
+  any membership of a managed role it wasn't told about. With `openbao` as the
+  creator, revoking a login sometimes failed with "permission denied to drop
+  role". `openbao_users` isn't managed, so its rights stay put.
 - External Secrets' `VaultDynamicSecret` generator asks for a new user every 30
   minutes and writes `demo-db-dynamic` (username, password, uri). The previous
   user keeps working until its hour is up, so a consumer that rereads the
