@@ -21,12 +21,12 @@ It runs on the full profile only (`PROFILE=lite` skips it).
 A team's setup is split in two, by who owns it:
 
 - **Onboarding**, `base/tenants/demo/`, synced by the `tenant-onboarding`
-  project, which may create only Namespaces, quotas, limit ranges and
-  ExternalSecrets. It
-  holds the namespace, quota, limit range and the ExternalSecrets the team may
-  use. The secret store can read every secret in it, so teams don't write
-  ExternalSecrets of their own. The platform hands them exactly the ones they
-  need, such as the S3 credentials for database backups.
+  project, which may create only Namespaces, quotas, limit ranges,
+  ServiceAccounts, ExternalSecrets and the OpenBao generator for database
+  logins. It holds the namespace, quota, limit range and the ExternalSecrets
+  the team may use. The secret store can read every secret in it, so teams
+  don't write ExternalSecrets of their own. The platform hands them exactly
+  the ones they need, such as the S3 credentials for database backups.
 - **The team's own manifests**, `apps/demo-app/deploy/`, synced by the
   `tenants` project. That project can deploy only to the team's namespace, and
   only workload kinds: Services, ConfigMaps, Rollouts, AnalysisTemplates,
@@ -35,7 +35,25 @@ A team's setup is split in two, by who owns it:
   cluster-scoped. ArgoCD refuses the sync.
 
 Both are components in `platform/values.yaml` (`tenant-demo` in wave 2,
-`demo-app` in wave 3).
+`demo-app` in wave 3), plus `tenant-demo-db-logins` in wave 4: the team's
+short-lived Postgres logins.
+
+### Short-lived database logins
+
+Besides CloudNativePG's static `demo-db-app` login, the team gets
+`demo-db-dynamic`: a Postgres user created by OpenBao, valid for an hour,
+replaced every 30 minutes. It logs in as itself and acts as the database owner
+`app`, so tables it creates outlive it. When OpenBao revokes it, its sessions
+end and the user is dropped. External Secrets fetches it with the team's own
+ServiceAccount (`demo-secrets`) and OpenBao role (`tenant-demo`), which can
+create logins for this database and read nothing else.
+
+```bash
+kubectl -n demo get secret demo-db-dynamic -o jsonpath='{.data.username}' | base64 -d; echo
+scripts/bao.sh list sys/leases/lookup/database/creds/demo-app   # the logins alive now
+```
+
+How it's set up, and why: [openbao.md](openbao.md#short-lived-database-logins).
 
 ### Onboarding a new team
 
@@ -44,6 +62,10 @@ Both are components in `platform/values.yaml` (`tenant-demo` in wave 2,
    `tenants` projects (`bootstrap/projects.yaml`).
 3. Add two components to `platform/values.yaml`: `tenant-<team>` (path
    `base/tenants/<team>`) and the team's app (project `tenants`).
+4. For short-lived database logins: a role and policy for the team in OpenBao
+   (`base/openbao/init.hcl` for new clusters, `scripts/bao.sh` for the running
+   one), the `openbao` role in its Postgres `Cluster`, and a
+   `tenant-<team>-db-logins` component like the demo team's.
 
 ## Try it
 

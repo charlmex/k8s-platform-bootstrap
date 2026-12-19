@@ -1,0 +1,53 @@
+# The demo team's short-lived Postgres logins. A component of its own
+# (tenant-demo-db-logins in platform/values.yaml), synced in the wave after
+# the team's database: OpenBao creates each user in that database, so these
+# can't become Ready before it exists, and in the team's onboarding (wave 2)
+# they would hold up the very app that creates it.
+#
+# Logs in to OpenBao as the team (ServiceAccount demo-secrets, role
+# tenant-demo: ../openbao.yaml).
+
+# Each refresh asks OpenBao for a new Postgres user, valid for an hour.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: VaultDynamicSecret
+metadata:
+  name: demo-db-creds
+  namespace: demo
+spec:
+  method: GET
+  path: database/creds/demo-app
+  provider:
+    server: http://openbao-active.openbao.svc:8200
+    auth:
+      kubernetes:
+        mountPath: kubernetes
+        role: tenant-demo
+        serviceAccountRef:
+          name: demo-secrets
+---
+# demo-db-dynamic: username, password and a ready-made uri, replaced with a
+# new user every 30 minutes. The previous user keeps working until its hour
+# is up, so a consumer that rereads the Secret never sees a dead login. When
+# OpenBao revokes a user (expiry, or `bao lease revoke`), its sessions are
+# ended and the role is dropped (base/openbao/database/demo-app-revoke.sql).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: demo-db-dynamic
+  namespace: demo
+spec:
+  refreshInterval: 30m
+  target:
+    name: demo-db-dynamic
+    creationPolicy: Owner
+    template:
+      data:
+        username: "{{ .username }}"
+        password: "{{ .password }}"
+        uri: "postgresql://{{ .username }}:{{ .password }}@demo-db-rw.demo.svc:5432/app?sslmode=require"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: VaultDynamicSecret
+          name: demo-db-creds

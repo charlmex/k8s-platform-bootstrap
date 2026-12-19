@@ -41,6 +41,27 @@ revision: main
 # an upgrade on one environment first, set the new version under components
 # in that environment's envs/<env>.yaml.
 components:
+  openbao-config:
+    # What OpenBao starts with: self-initialization, policies, database SQL
+    # (base/openbao). Before the chart, whose pods mount it.
+    enabled: true
+    wave: -3
+    namespace: openbao
+    path: base/openbao
+
+  openbao:
+    # The dev secret manager: 3 Raft nodes, auto-unsealed, configured from
+    # git on first start, audit log on stdout. The platform store reads it,
+    # tenants get short-lived database logins from it. Staging and prod use
+    # AWS Secrets Manager instead (envs/<env>.yaml). docs/openbao.md
+    enabled: true
+    wave: -2
+    namespace: openbao
+    chart:
+      repoURL: https://openbao.github.io/openbao-helm
+      name: openbao
+      version: 0.30.9
+
   external-secrets:
     # Turns the ExternalSecrets in base/secrets into Kubernetes Secrets. First,
     # because charts in later waves read those Secrets.
@@ -54,11 +75,12 @@ components:
 
   secrets:
     # Which secrets the platform needs, and the store they come from in this
-    # environment (base/secrets/stores/<store>).
+    # environment (base/secrets/stores/<store>): OpenBao on dev, AWS Secrets
+    # Manager on staging and prod.
     enabled: true
     wave: -1
     namespace: monitoring
-    path: base/secrets/stores/kubernetes
+    path: base/secrets/stores/openbao
     syncOptions: [SkipDryRunOnMissingResource=true]
 
   traefik:
@@ -242,6 +264,18 @@ components:
     path: apps/demo-app/deploy
     syncOptions: [SkipDryRunOnMissingResource=true]
 
+  tenant-demo-db-logins:
+    # The team's short-lived Postgres logins from OpenBao
+    # (base/tenants/demo/database-logins). After demo-app, because OpenBao
+    # creates each login in the database demo-app's manifests create.
+    enabled: true
+    heavy: true
+    project: tenant-onboarding
+    wave: 4
+    namespace: demo
+    path: base/tenants/demo/database-logins
+    syncOptions: [SkipDryRunOnMissingResource=true]
+
   sso-realm:
     # The Keycloak realm as code: users, groups and the OIDC clients for
     # ArgoCD, Grafana and oauth2-proxy (base/identity/realm).
@@ -349,16 +383,6 @@ components:
       repoURL: https://falcosecurity.github.io/charts
       name: falco
       version: 9.2.2
-
-  vault:
-    # Secrets management. Dev-mode values only.
-    enabled: false
-    wave: 0
-    namespace: vault
-    chart:
-      repoURL: https://helm.releases.hashicorp.com
-      name: vault
-      version: 0.35.0
 
   longhorn:
     # Distributed block storage. Needs open-iscsi on the nodes, and privileged

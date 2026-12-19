@@ -1,0 +1,10 @@
+# The operator's way in on dev (scripts/bao.sh): a token for this
+# ServiceAccount logs in to OpenBao's "operator" role (base/openbao/init.hcl).
+# Only someone allowed to create tokens in the openbao namespace can use it,
+# which on dev means cluster-admin. No pod runs as it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openbao-admin
+  namespace: openbao
+automountServiceAccountToken: false

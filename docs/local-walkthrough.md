@@ -108,7 +108,7 @@ What the script does, in order:
 
 1. **Creates the kind cluster** from `bootstrap/kind-config.yaml`: one container that runs a whole Kubernetes node, with 30080/30443 mapped to the host's 80/443. NodePort rather than LoadBalancer because kind has no cloud load balancer: a `LoadBalancer` Service would stay `<pending>` forever and ArgoCD would never report Traefik as Healthy.
 2. **Installs ArgoCD** with `kubectl apply --server-side -k bootstrap/argocd`. The kustomization pulls the official ArgoCD manifest at a pinned version and patches `argocd-cm` with two settings: a health check for `Application` resources (see step 2) and exclusions that keep Kyverno's constantly churning report objects out of ArgoCD. Server-side apply because ArgoCD's CRDs are too large for the `last-applied-configuration` annotation that client-side apply writes.
-3. **Seeds the dev secret store.** It creates the `platform-secrets` namespace and a `grafana-admin` Secret in it with a random password from `openssl rand`. It never touches git. Later, External Secrets copies it into `monitoring` because `base/secrets/externalsecrets/grafana-admin.yaml` asks for it, and Grafana reads it from there. On staging and prod the same ExternalSecret reads from AWS Secrets Manager instead.
+3. **Creates OpenBao's unseal key.** It creates the `openbao` namespace and an `openbao-unseal` Secret in it with 32 random bytes from `openssl rand`. That is the only secret the script makes. OpenBao, once ArgoCD has started it, unseals itself with this key and generates every other secret itself (the Grafana admin password, Keycloak's, the OIDC client secrets, the demo users' passwords). External Secrets then copies each one where it is needed: `base/secrets/externalsecrets/grafana-admin.yaml` asks for the Grafana password in `monitoring`, and Grafana reads it from there. On staging and prod the same ExternalSecret reads from AWS Secrets Manager instead. [openbao.md](openbao.md)
 4. **Applies the AppProjects** (`bootstrap/projects.yaml`), the guard rails every Application runs inside.
 5. **Registers the cluster as `dev`.** It creates an ArgoCD cluster Secret for ArgoCD's own cluster with the labels `platform.charlmex.io/env=dev` and `platform.charlmex.io/profile=full` (or `lite` with `PROFILE=lite`). For a real staging or prod cluster, `argocd cluster add` creates the same kind of Secret, with credentials, which is why it is not in git.
 6. **Applies the root app** (`bootstrap/root-app.yaml`). From here on nothing is installed by hand. The root app syncs the `platform` ApplicationSet, the ApplicationSet sees the `dev` label and generates `platform-dev` (the `platform/` chart with `envs/dev.yaml`), and `platform-dev` creates one Application per component: `dev-traefik`, `dev-kyverno` and so on.
@@ -128,18 +128,20 @@ The child apps are ordered with sync waves:
 
 | Wave | Apps | Why this order |
 |---|---|---|
-| -2 | `dev-external-secrets` | Later waves read the Secrets it creates |
+| -3 | `dev-openbao-config` | What OpenBao starts with (`base/openbao`), mounted by its pods |
+| -2 | `dev-openbao`, `dev-external-secrets` | The secret manager, and the operator that copies from it; later waves read the Secrets they create |
 | -1 | `dev-traefik`, `dev-kyverno`, `dev-secrets`, `dev-sso-realm` | CRDs (`IngressRoute`, `ValidatingPolicy`) that later apps create objects of; the Secrets and the Keycloak realm Keycloak starts from |
 | 0 | `dev-kube-prometheus-stack`, `dev-seaweedfs`, `dev-keycloak`, `dev-argocd-sso` | The `ServiceMonitor` and `PrometheusRule` CRDs; Keycloak and ArgoCD's OIDC secret |
 | 1 | `dev-ingress-routes`, `dev-kyverno-policies`, `dev-trivy-operator`, `dev-loki`, `dev-platform-alerts`, `dev-velero`, `dev-seaweedfs-bucket`, `dev-oauth2-proxy`, `dev-cert-manager`, `dev-cloudnative-pg`, `dev-argo-rollouts` | Need the CRDs above (ServiceMonitor, PrometheusRule, IngressRoute, ValidatingPolicy); oauth2-proxy needs Keycloak up, the bucket Job needs SeaweedFS up |
 | 2 | `dev-alloy`, `dev-plugin-barman-cloud`, `dev-tenant-demo` | Alloy ships logs to Loki, so it starts once Loki is Healthy; the backup plugin needs cert-manager and the CloudNativePG operator; the demo team's namespace and secrets |
 | 3 | `dev-demo-app` | The example tenant: needs its namespace, the Postgres operator and plugin, Argo Rollouts and the ServiceMonitor CRD ([tenants.md](tenants.md)) |
+| 4 | `dev-tenant-demo-db-logins` | Short-lived Postgres logins from OpenBao, which creates them in the database demo-app's manifests create |
 
 You can see the waves in the AGE column of `kubectl get pods -A`: Traefik and Kyverno pods are a few minutes older than the monitoring pods, then Trivy and Loki appear, and Alloy last.
 
 The detail worth understanding: since ArgoCD v1.8, `Application` resources have no health check by default, so in an app of apps the waves only order the *apply* and do not wait for anything. The Lua health check in `bootstrap/argocd/argocd-cm.yaml` restores it, so wave 1 waits until wave -1 and 0 are actually Healthy. You can watch this happen: `platform-dev` stays `Progressing` until its last child turns Healthy, because its health is now the roll-up of its children.
 
-**Expected:** 26 Applications `Synced  Healthy`: `root`, `platform-dev` and the 24 `dev-*` components (12 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS, its bucket Job, Velero, cert-manager, CloudNativePG, its backup plugin, Argo Rollouts and the demo tenant).
+**Expected:** 29 Applications `Synced  Healthy`: `root`, `platform-dev` and the 27 `dev-*` components (14 with `PROFILE=lite`, which skips Trivy, Loki, Alloy, SeaweedFS, its bucket Job, Velero, cert-manager, CloudNativePG, its backup plugin, Argo Rollouts and the demo tenant).
 
 ## 3. Check the UIs
 
@@ -148,7 +150,7 @@ On WSL2, open these in your Windows browser; WSL forwards localhost. `*.localhos
 **Log in once, with Keycloak.** Every UI below sends you to Keycloak (realm `platform`). Use `platform-admin`:
 
 ```bash
-kubectl -n platform-secrets get secret sso-users -o jsonpath='{.data.platform-admin}' | base64 -d; echo
+scripts/bao.sh kv get -field=platform-admin platform/sso-users; echo
 ```
 
 After the first login, the other UIs let you straight in. Try `developer` in a private window too: ArgoCD becomes read-only and Grafana makes you a Viewer, because roles come from the Keycloak groups. The local `admin` logins of ArgoCD and Grafana still work as break-glass ([accessing-the-platform.md](accessing-the-platform.md#break-glass-logins)).
@@ -167,7 +169,9 @@ After the first login, the other UIs let you straight in. Try `developer` in a p
 
 **Traefik dashboard:** http://traefik.localhost/dashboard/ lists every route above and the Service behind it.
 
-**Keycloak:** http://keycloak.localhost/admin is the admin console (user `admin`, password in `platform-secrets/keycloak-admin`). Switch to the `platform` realm to see the users, groups and the three clients from `base/identity/realm/platform-realm.json`. Changes you click here are gone after Keycloak restarts on dev, because git is the source of truth.
+**Keycloak:** http://keycloak.localhost/admin is the admin console (user `admin`, password: `scripts/bao.sh kv get -field=password platform/keycloak-admin`). Switch to the `platform` realm to see the users, groups and the three clients from `base/identity/realm/platform-realm.json`. Changes you click here are gone after Keycloak restarts on dev, because git is the source of truth.
+
+**OpenBao:** no UI route yet; use the CLI. `scripts/bao.sh operator raft list-peers` shows three voters, one of them the leader, and `scripts/bao.sh kv list platform` the secrets External Secrets reads. In Grafana's *Explore* on Loki, `{namespace="openbao"} |= `"type":"response"`` is the audit log: every request, who made it and whether it was allowed. [openbao.md](openbao.md)
 
 **SeaweedFS:** http://seaweedfs.localhost is the file browser of the backup store; `/buckets/velero/` fills up in step 6. Its S3 API at http://s3.localhost answers `AccessDenied` to a browser, because S3 requests must be signed. That's expected.
 
@@ -288,4 +292,5 @@ Then start again whatever you stopped in step 0.
 | Sync fails with `denied the request: Policy require-requests-limits failed` | A container (often a new sidecar after a chart upgrade) has no requests or memory limit | Set its resources in `values/<app>.yaml` |
 | `kubectl get polr` is empty right after creating a workload | Reports are aggregated asynchronously | Wait a minute and try again |
 | `kubectl` suddenly fails with `connection reset by peer` to `127.0.0.1:<port>` | The kind node's API server stopped, almost always out of memory under WSL | `docker ps -a --filter name=platform`; if it exited, `docker start platform-control-plane`, give WSL more memory (see [Memory](#memory)) or use `PROFILE=lite` |
+| `dev-secrets` stuck Progressing, ExternalSecrets `SecretSyncedError` | OpenBao not unsealed yet, or External Secrets can't log in | `kubectl -n openbao get pods`; `kubectl get clustersecretstore platform -o yaml` shows the error. A missing `openbao-unseal` Secret means kind-up.sh didn't run its OpenBao step ([openbao.md](openbao.md#runbook)) |
 | velero or argocd CLI: `no such host` for `*.localhost` | Go CLIs don't resolve `*.localhost` like browsers do | `echo '127.0.0.1 argocd.localhost s3.localhost' \| sudo tee -a /etc/hosts`; on WSL also set `generateHosts = false` under `[network]` in `/etc/wsl.conf`, or the line is gone after a restart |

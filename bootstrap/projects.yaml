@@ -72,6 +72,7 @@ spec:
     - https://grafana-community.github.io/helm-charts
     - https://grafana.github.io/helm-charts
     - https://charts.external-secrets.io
+    - https://openbao.github.io/openbao-helm
     - https://seaweedfs.github.io/seaweedfs/helm
     - https://vmware-tanzu.github.io/helm-charts
     - https://codecentric.github.io/helm-charts
@@ -83,7 +84,6 @@ spec:
     - https://releases.rancher.com/server-charts/latest
     # disabled by default
     - https://falcosecurity.github.io/charts
-    - https://helm.releases.hashicorp.com
     - https://charts.longhorn.io
   # Any cluster registered in ArgoCD (dev, staging, prod), but only these
   # namespaces on it.
@@ -94,7 +94,7 @@ spec:
     - {server: '*', namespace: trivy-system}
     - {server: '*', namespace: logging}
     - {server: '*', namespace: external-secrets}
-    - {server: '*', namespace: platform-secrets}
+    - {server: '*', namespace: openbao}
     - {server: '*', namespace: backup}
     - {server: '*', namespace: identity}
     - {server: '*', namespace: cert-manager}
@@ -108,7 +108,6 @@ spec:
     - {server: '*', namespace: kube-system}
     # disabled by default
     - {server: '*', namespace: falco}
-    - {server: '*', namespace: vault}
     - {server: '*', namespace: longhorn-system}
   # Cluster-scoped kinds are where a chart can hurt the whole cluster, so they
   # are allow-listed one by one. A chart upgrade that suddenly wants a new
@@ -219,11 +218,15 @@ spec:
   clusterResourceWhitelist:
     - {group: "", kind: Namespace}
   # Exactly what onboarding is: the limits the platform project may not set
-  # (its namespaceResourceBlacklist), and the team's ExternalSecrets.
+  # (its namespaceResourceBlacklist), and the team's secrets: its
+  # ExternalSecrets, and the ServiceAccount and generator it uses to get
+  # short-lived database logins from OpenBao.
   namespaceResourceWhitelist:
     - {group: "", kind: ResourceQuota}
     - {group: "", kind: LimitRange}
+    - {group: "", kind: ServiceAccount}
     - {group: external-secrets.io, kind: ExternalSecret}
+    - {group: generators.external-secrets.io, kind: VaultDynamicSecret}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
