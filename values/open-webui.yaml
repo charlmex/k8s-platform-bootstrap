@@ -1,0 +1,188 @@
+# Open WebUI: the chat UI of the AI assistant add-on, at http://chat.localhost.
+# Why each setting, and how the pieces fit: docs/ai-assistant.md.
+#
+# Secrets come from the open-webui-env Secret (an ExternalSecret in
+# base/ai/config, values from OpenBao): the OIDC client secret, the session
+# signing key, the LLM provider key and the MCP connection list.
+
+# The slim image: no bundled embedding or speech models, so no model download
+# on start and about 1 GB less to pull. Document upload still works (see
+# BYPASS_EMBEDDING_AND_RETRIEVAL below).
+image:
+  useSlim: true
+
+# No in-cluster Ollama, Pipelines or Redis by default. A local model is the
+# answer for data that must not leave the network (docs/ai-assistant.md), but
+# a CPU-only kind node can't run a useful one.
+ollama:
+  enabled: false
+pipelines:
+  enabled: false
+websocket:
+  enabled: true
+  # In-memory websocket manager: fine for one replica, no Redis to run.
+  manager: ""
+  redis:
+    enabled: false
+
+replicaCount: 1
+
+# SQLite on a small volume: chats, users and settings. Losing it loses chat
+# history, not configuration (that is all in git, see ENABLE_PERSISTENT_CONFIG).
+persistence:
+  enabled: true
+  size: 2Gi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 1536Mi
+copyAppData:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+# The image runs as root and writes under /app, so run-as-non-root and a
+# read-only root filesystem stay Kyverno Audit findings (docs/ai-assistant.md,
+# Known limits). What can be taken away without breaking it is:
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 10
+# First start runs the database migrations.
+startupProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 5
+  failureThreshold: 60
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 20
+
+# Routed by base/ai/config/route.yaml (Traefik IngressRoute), like every
+# other UI.
+ingress:
+  enabled: false
+
+# The model provider: any OpenAI-compatible API. Its key is llm-api-key in
+# the platform/ai entry of the secret store. Point this at a gateway or a
+# self-hosted model (vLLM, Ollama) instead when prompts may contain data that
+# must stay inside the network: docs/ai-assistant.md, "Choosing a model".
+enableOpenaiApi: true
+openaiBaseApiUrl: ""
+openaiApiKey: ""
+openaiBaseApiUrls:
+  - https://api.openai.com/v1
+openaiApiKeysExistingSecret: open-webui-env
+openaiApiKeysExistingSecretKey: OPENAI_API_KEYS
+
+# Log in with Keycloak (realm platform, client open-webui), as for every
+# other UI. The login form and self sign-up are off: there are no local
+# accounts to forget about.
+sso:
+  enabled: true
+  enableSignup: true
+  enableRoleManagement: true
+  # Keycloak groups decide the role on every login: platform-admins are
+  # admins, developers are users, anyone else is refused.
+  roleManagement:
+    rolesClaim: groups
+    allowedRoles: platform-admins,developers
+    adminRoles: platform-admins
+  oidc:
+    enabled: true
+    clientId: open-webui
+    clientExistingSecret: open-webui-env
+    clientExistingSecretKey: OAUTH_CLIENT_SECRET
+    # The pod reaches Keycloak at the same URL as the browser (kind-up.sh
+    # points keycloak.localhost at Traefik in CoreDNS).
+    providerUrl: http://keycloak.localhost/realms/platform/.well-known/openid-configuration
+    providerName: Keycloak
+    scopes: openid email profile
+
+extraEnvVars:
+  - name: WEBUI_URL
+    value: http://chat.localhost
+  - name: WEBUI_NAME
+    value: Platform assistant
+  - name: ENABLE_LOGIN_FORM
+    value: "False"
+  - name: ENABLE_SIGNUP
+    value: "False"
+  # Users with no platform group get "pending" (no access), never "user".
+  - name: DEFAULT_USER_ROLE
+    value: pending
+  # Configuration comes from these variables on every start. Open WebUI's
+  # default stores it in its database on first start and ignores the
+  # variables after that, so a change in git would never arrive. Changes
+  # made in the admin UI are lost on restart: on purpose.
+  - name: ENABLE_PERSISTENT_CONFIG
+    value: "False"
+  # Session signing key, from the secret store: stable across restarts.
+  - name: WEBUI_SECRET_KEY
+    valueFrom:
+      secretKeyRef:
+        name: open-webui-env
+        key: WEBUI_SECRET_KEY
+  # The MCP servers the assistant may call, built by the ExternalSecret in
+  # base/ai/config from the components that are on (Kubernetes, Grafana) and
+  # from whether an Outline URL is set.
+  - name: TOOL_SERVER_CONNECTIONS
+    valueFrom:
+      secretKeyRef:
+        name: open-webui-env
+        key: TOOL_SERVER_CONNECTIONS
+  # Audit log on stdout, so Alloy ships it to Loki with every other log: one
+  # entry per request with the user, the path and the time, including every
+  # chat message sent (/api/chat/completions) and every admin change. The MCP
+  # servers log each tool call they run with its arguments; the two together
+  # answer "who asked the assistant to look at what". METADATA leaves out the
+  # bodies, so prompts and answers aren't copied into Loki.
+  - name: AUDIT_LOG_LEVEL
+    value: METADATA
+  # Upstream also skips /chat by default, which would hide the one request
+  # that matters here. Only chat history and folder listings are skipped.
+  - name: AUDIT_EXCLUDED_PATHS
+    value: /chats,/folders
+  - name: ENABLE_AUDIT_STDOUT
+    value: "True"
+  - name: ENABLE_AUDIT_LOGS_FILE
+    value: "False"
+  # Things that would send data somewhere nobody decided on: sharing chats to
+  # openwebui.com, web search, running model-written code in the pod.
+  - name: ENABLE_COMMUNITY_SHARING
+    value: "False"
+  - name: ENABLE_WEB_SEARCH
+    value: "False"
+  - name: ENABLE_CODE_INTERPRETER
+    value: "False"
+  - name: ENABLE_CODE_EXECUTION
+    value: "False"
+  # Users can't add their own tools: what the assistant can reach is decided
+  # in git.
+  - name: USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS
+    value: "False"
+  # No embedding model in the slim image: uploaded files go to the model as
+  # they are, instead of through a vector search.
+  - name: BYPASS_EMBEDDING_AND_RETRIEVAL
+    value: "True"
+  # Don't call home for version checks or model downloads.
+  - name: OFFLINE_MODE
+    value: "True"

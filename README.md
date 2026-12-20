@@ -41,6 +41,7 @@ flowchart LR
 | GitOps | Root app, app of apps and one ApplicationSet that deploys every registered cluster | [ADR-0001 App-of-Apps](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0001-argocd-app-of-apps.md), [ADR-0007 Environments as clusters](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0007-environments-as-clusters-with-one-applicationset.md) |
 | Identity | One Keycloak realm as code, OIDC for ArgoCD and Grafana, oauth2-proxy for the rest | [ADR-0002 Keycloak realm design](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0002-keycloak-realm-design.md) |
 | Cluster management (add-on) | Rancher on the hub, logging in with the same Keycloak realm; teams create namespaces in their Rancher Project, ArgoCD deploys into them | [ADR-0008 Rancher next to ArgoCD](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0008-rancher-for-cluster-access-next-to-argocd.md), [docs/rancher.md](docs/rancher.md) |
+| AI assistant (add-on) | Open WebUI behind the same Keycloak login, with read-only MCP servers for Kubernetes and Grafana (and Outline, when configured): its own ClusterRole with no Secrets, a Grafana Viewer with write tools removed, NetworkPolicies, every tool call logged | [ADR-0011 AI assistant guard rails](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0011-ai-assistant-guardrails.md), [docs/ai-assistant.md](docs/ai-assistant.md) |
 | Multi-tenancy | Locked-down AppProjects, a tenant onboarding folder per team | [ADR-0003 Tenant isolation](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0003-tenant-isolation-with-argocd-appprojects.md), [docs/tenants.md](docs/tenants.md) |
 | Secrets | Every secret declared as an ExternalSecret, none stored in git. On dev they live in OpenBao: 3 Raft nodes, auto-unsealed, configured from git on first start, Kubernetes auth with one policy per consumer, an audit log in Loki, and 1-hour Postgres logins for tenants | [ADR-0004 External Secrets](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0004-secrets-with-external-secrets-operator.md), [ADR-0010 OpenBao](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0010-openbao-as-the-secret-manager.md), [docs/openbao.md](docs/openbao.md) |
 | Supply chain | Kyverno admits our images only if CI signed them (cosign keyless) | [ADR-0005 Keyless signature verification](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0005-keyless-image-signature-verification.md) |
@@ -86,9 +87,11 @@ Every environment gets:
 
 **Add-on: Rancher.** `RANCHER=1 scripts/kind-up.sh` adds Rancher (`rancher/rancher` 2.16.0, about 1.5 GB more) at http://rancher.localhost, with Keycloak login, `platform-admins` as Rancher admins and developers starting with no access until a Project grants it. It runs only on clusters labelled `addons.platform.charlmex.io/rancher=true`, and has its own CI job. See [docs/rancher.md](docs/rancher.md).
 
+**Add-on: AI assistant.** `AI=1 scripts/kind-up.sh` adds a chat assistant at http://chat.localhost (Open WebUI `open-webui` 19.3.0, about 1 GB more) that logs in with Keycloak and answers by calling read-only MCP servers: Kubernetes (`containers/kubernetes-mcp-server` v0.2.0, its own ClusterRole, no Secrets, no exec, no writes) and Grafana (`grafana-community/grafana-mcp` 0.47.0, a Viewer service account, write tools removed), plus the team's Outline once its URL and key are in the secret store. You bring the model: any OpenAI-compatible API, or a self-hosted one when logs may hold personal data. It runs only on clusters labelled `addons.platform.charlmex.io/ai=true`, and has its own CI job that checks every guard rail without calling a model. See [docs/ai-assistant.md](docs/ai-assistant.md).
+
 Falco and Longhorn are in the component list in `platform/values.yaml` but disabled, because each needs something a laptop kind cluster does not have (see the comment on each). An environment turns one on with `enabled: true` in its `platform/envs/<env>.yaml`.
 
-Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets), real Keycloak logins to every UI with the right roles, OpenBao (one Raft cluster of three voters, External Secrets refused anything outside its policy and the refusal found in the audit log, a tenant's database login revoked and refused, the active node failing over and coming back unsealed, Keycloak logins to OpenBao as an admin who can read a secret and a developer who can't, a pod outside the allowed namespaces unable to connect), the example tenant end to end (signed image, Postgres backup, canary analysis catching a failing pod), and a Velero backup-delete-restore drill before the check goes green. A second job, in parallel, deploys the lite profile with the Rancher add-on and logs in to Rancher through Keycloak as both demo users, checking each one's role.
+Every pull request is checked by CI: all charts are rendered and validated with kubeconform, our own manifests are linted with kube-linter, the Kyverno policies are unit tested, and then the whole platform is deployed to a fresh kind cluster and has to reach **Synced + Healthy** in ArgoCD, pass smoke tests (ingress, policy denials, image signature check, External Secrets), real Keycloak logins to every UI with the right roles, OpenBao (one Raft cluster of three voters, External Secrets refused anything outside its policy and the refusal found in the audit log, a tenant's database login revoked and refused, the active node failing over and coming back unsealed, Keycloak logins to OpenBao as an admin who can read a secret and a developer who can't, a pod outside the allowed namespaces unable to connect), the example tenant end to end (signed image, Postgres backup, canary analysis catching a failing pod), and a Velero backup-delete-restore drill before the check goes green. A second job, in parallel, deploys the lite profile with the Rancher add-on and logs in to Rancher through Keycloak as both demo users, checking each one's role. A third deploys the lite profile with the AI assistant and checks its guard rails: Keycloak logins and roles, read-only tools only, Secrets refused, the Grafana server's token and Viewer role, tool calls logged, and no connection to the MCP servers from any other namespace.
 
 ## Repository layout
 
@@ -110,6 +113,7 @@ base/
   openbao/                            OpenBao's self-initialization, policies and database SQL
   openbao-oidc/                       "Sign in with Keycloak" for OpenBao, and its UI route
   rancher/                            Rancher add-on: Keycloak login, admin binding, default role, route
+  ai/                                 AI assistant add-on: Open WebUI's secrets and MCP list, NetworkPolicies, Grafana token Job, Kubernetes MCP server
   tenants/<team>/                     a team's onboarding: namespace, quota, the secrets it may use
   backup/                             the SeaweedFS buckets for Velero and Postgres
   networking/traefik-ingressroutes/   dev IngressRoutes for every UI (*.localhost) + SSO middleware
@@ -126,6 +130,7 @@ docs/
   signing-images.md       how CI signs images so verify-image-signatures admits them
   backup-and-restore.md   what Velero protects, the restore drill, full cluster loss
   rancher.md              the Rancher add-on: turning it on, logging in, how it fits with ArgoCD
+  ai-assistant.md         the AI assistant add-on: turning it on, connecting a model and Outline, guard rails, audit trail
   openbao.md              the secret manager: how it comes up, who can read what, database logins, audit, runbook
 apps/
   demo-app/               example tenant workload: Go notes API on Postgres, released and signed by .github/workflows/demo-app.yaml
@@ -136,6 +141,7 @@ scripts/
   wait-for-apps.sh        block until every Application is Synced + Healthy
   install-tools.sh        velero + argocd CLIs at the platform's versions
   sso-login.py            log in through Keycloak like a browser (CI's SSO checks)
+  mcp-call.py             call an MCP server over Streamable HTTP (CI's AI assistant checks)
   render.sh               render every environment to rendered/<env>/ like ArgoCD would
   validate.sh             helm lint + render + kubeconform + kube-linter + kyverno test
 .github/workflows/validate.yaml

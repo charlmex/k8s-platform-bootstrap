@@ -79,6 +79,17 @@
     },
     {
       "customType": "regex",
+      "description": "Images in the AI assistant add-on's own manifests (base/ai): the Kubernetes MCP server and the Grafana token Job",
+      "managerFilePatterns": [
+        "/^base/ai/.+\\.yaml$/"
+      ],
+      "matchStrings": [
+        "image: (?<depName>[^:\\s]+):(?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "CLI versions in scripts, annotated with a '# renovate:' comment (scripts/install-tools.sh)",
       "managerFilePatterns": [
         "/^scripts/.+\\.sh$/"

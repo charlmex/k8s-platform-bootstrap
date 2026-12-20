@@ -4,6 +4,7 @@
 #   scripts/kind-up.sh                 # create cluster, install ArgoCD, sync main
 #   PROFILE=lite scripts/kind-up.sh    # skip heavy components (less memory)
 #   RANCHER=1 scripts/kind-up.sh       # add Rancher (about 1.5 GB more), docs/rancher.md
+#   AI=1 scripts/kind-up.sh            # add the AI assistant (about 1 GB more), docs/ai-assistant.md
 #   REVISION=<sha> scripts/kind-up.sh  # sync a branch or commit instead (used by CI)
 #   SKIP_CLUSTER=1 scripts/kind-up.sh  # reuse an existing cluster/context
 #
@@ -16,6 +17,8 @@ REVISION=${REVISION:-}
 PROFILE=${PROFILE:-full}
 RANCHER=${RANCHER:-}
 [[ -n "$RANCHER" && "$RANCHER" != 0 ]] && RANCHER=true || RANCHER=false
+AI=${AI:-}
+[[ -n "$AI" && "$AI" != 0 ]] && AI=true || AI=false
 
 if [[ -z "${SKIP_CLUSTER:-}" ]]; then
   if ! kind get clusters | grep -qx "$CLUSTER"; then
@@ -61,7 +64,7 @@ echo "==> Applying the ArgoCD projects"
 # The root app keeps them in sync from git afterwards.
 kubectl apply -f bootstrap/projects.yaml
 
-echo "==> Registering this cluster as env=dev, profile=$PROFILE, rancher=$RANCHER"
+echo "==> Registering this cluster as env=dev, profile=$PROFILE, rancher=$RANCHER, ai=$AI"
 # The platform ApplicationSet generates one app of apps per cluster that has a
 # platform.charlmex.io/env label. Registering a cluster is deliberately not in
 # git: for a real cluster this Secret holds its credentials (argocd cluster add
@@ -77,6 +80,7 @@ metadata:
     platform.charlmex.io/env: dev
     platform.charlmex.io/profile: $PROFILE
     addons.platform.charlmex.io/rancher: "$RANCHER"
+    addons.platform.charlmex.io/ai: "$AI"
 stringData:
   name: dev
   server: https://kubernetes.default.svc
@@ -118,6 +122,7 @@ The passwords are in OpenBao:
   OpenBao       http://openbao.localhost       method OIDC, "Sign in with OIDC Provider"
   Keycloak      http://keycloak.localhost/admin   (realm "platform")
   Rancher       http://rancher.localhost       "Log in with Keycloak" (RANCHER=1 only)
+  AI assistant  http://chat.localhost          "Continue with Keycloak" (AI=1 only)
 
 CLIs (velero, argocd): scripts/install-tools.sh
 MSG

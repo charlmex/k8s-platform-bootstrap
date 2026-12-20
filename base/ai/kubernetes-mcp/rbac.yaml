@@ -1,0 +1,113 @@
+# What the assistant may see in the cluster. Read-only (get, list, watch) on
+# the kinds you look at when something is broken, and nothing else.
+#
+# Not the built-in "view" ClusterRole: it is aggregated, so any CRD that adds a
+# rule to it widens this too, without a PR here. An explicit list grows only
+# in review.
+#
+# Left out on purpose:
+#   secrets              the values of every credential on the platform
+#   pods/exec, attach,   running commands in or tunnelling to a container
+#   portforward
+#   nodes/proxy          kubelet API (node logs, and more)
+#   serviceaccounts/token  minting tokens
+#   any write verb       changes go through git and ArgoCD, with a human
+#                        approving the PR (ADR-0011 in the handbook)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubernetes-mcp-server
+  namespace: ai
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ai-kubernetes-mcp-read-only
+rules:
+  - apiGroups: [""]
+    resources:
+      - pods
+      - pods/log
+      - services
+      - endpoints
+      - events
+      - namespaces
+      - nodes
+      - configmaps
+      - persistentvolumeclaims
+      - persistentvolumes
+      - resourcequotas
+      - limitranges
+      - replicationcontrollers
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods, nodes]
+    verbs: [get, list]
+  # The platform's own kinds: why an app is OutOfSync or Degraded, a canary's
+  # analysis, an IngressRoute, a policy report, a Postgres cluster's status,
+  # whether an ExternalSecret synced (its status, never the value: that is in
+  # the Secret, which is not readable).
+  - apiGroups: [argoproj.io]
+    resources: [applications, applicationsets, appprojects, rollouts, analysisruns, analysistemplates]
+    verbs: [get, list, watch]
+  - apiGroups: [traefik.io]
+    resources: [ingressroutes, middlewares]
+    verbs: [get, list, watch]
+  - apiGroups: [wgpolicyk8s.io]
+    resources: [policyreports, clusterpolicyreports]
+    verbs: [get, list, watch]
+  - apiGroups: [policies.kyverno.io]
+    resources: [validatingpolicies, imagevalidatingpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets, clustersecretstores]
+    verbs: [get, list, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters, backups, scheduledbackups]
+    verbs: [get, list, watch]
+  - apiGroups: [velero.io]
+    resources: [backups, restores, schedules, backupstoragelocations]
+    verbs: [get, list, watch]
+  - apiGroups: [aquasecurity.github.io]
+    resources: [vulnerabilityreports, configauditreports]
+    verbs: [get, list, watch]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [prometheusrules, servicemonitors, podmonitors]
+    verbs: [get, list, watch]
+  - apiGroups: [cert-manager.io]
+    resources: [certificates, issuers, clusterissuers]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ai-kubernetes-mcp-read-only
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ai-kubernetes-mcp-read-only
+subjects:
+  - kind: ServiceAccount
+    name: kubernetes-mcp-server
+    namespace: ai
