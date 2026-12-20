@@ -53,6 +53,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Free ports 80 and 443 for kind
+        # kind publishes the ingress on the runner's ports 80 and 443. Twice in
+        # a row a hosted runner already had 443 taken and cluster creation
+        # failed; show what holds them, then stop it.
+        run: |
+          sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
+          for port in 80 443; do sudo fuser -k -n tcp "$port" || true; done
+
       - uses: helm/kind-action@v1.15.2
         with:
           version: v0.33.0
@@ -453,6 +461,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Free ports 80 and 443 for kind
+        # kind publishes the ingress on the runner's ports 80 and 443. Twice in
+        # a row a hosted runner already had 443 taken and cluster creation
+        # failed; show what holds them, then stop it.
+        run: |
+          sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
+          for port in 80 443; do sudo fuser -k -n tcp "$port" || true; done
+
       - uses: helm/kind-action@v1.15.2
         with:
           version: v0.33.0
@@ -542,6 +558,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+
+      - name: Free ports 80 and 443 for kind
+        # kind publishes the ingress on the runner's ports 80 and 443. Twice in
+        # a row a hosted runner already had 443 taken and cluster creation
+        # failed; show what holds them, then stop it.
+        run: |
+          sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
+          for port in 80 443; do sudo fuser -k -n tcp "$port" || true; done
 
       - uses: helm/kind-action@v1.15.2
         with:
