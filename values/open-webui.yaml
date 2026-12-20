@@ -39,24 +39,36 @@ resources:
     memory: 512Mi
   limits:
     memory: 1536Mi
+# The chart seeds the data volume with `cp -R -n /app/backend/data/* ...`,
+# which crash-looped in CI with the slim image (an empty data directory leaves
+# the glob unexpanded). Copy the directory's contents instead, only if there
+# are any, with room for page cache while it writes.
 copyAppData:
+  command:
+    - sh
+    - -c
+    - >-
+      if [ -n "$(ls -A /app/backend/data 2>/dev/null)" ];
+      then cp -R -n /app/backend/data/. /tmp/app-data/;
+      else echo "no seed data in the image";
+      fi
   resources:
     requests:
       cpu: 10m
       memory: 32Mi
     limits:
-      memory: 128Mi
+      memory: 512Mi
 
 # The image runs as root and writes under /app, so run-as-non-root and a
 # read-only root filesystem stay Kyverno Audit findings (docs/ai-assistant.md,
-# Known limits). What can be taken away without breaking it is:
+# Known limits). The same security context applies to the init container
+# that seeds the data volume as root, so the default capabilities stay; what
+# is taken away is privilege escalation and unconfined syscalls.
 podSecurityContext:
   seccompProfile:
     type: RuntimeDefault
 containerSecurityContext:
   allowPrivilegeEscalation: false
-  capabilities:
-    drop: [ALL]
 
 readinessProbe:
   httpGet:

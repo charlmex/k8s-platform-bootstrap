@@ -272,8 +272,10 @@ checks the guard rails:
 - **Egress isn't limited.** Plain NetworkPolicy can't say "only this hostname",
   so Open WebUI can reach any address. On a CNI with FQDN policies (Cilium),
   limit it to the model provider, Outline and Keycloak.
-- **Open WebUI runs as root** (its image does), with every capability
-  dropped and no privilege escalation. The `ai` namespace enforces Pod
+- **Open WebUI runs as root** (its image does), with no privilege
+  escalation and the RuntimeDefault seccomp profile. It keeps the default
+  capabilities, because the same security context applies to the init
+  container that seeds its data volume. The `ai` namespace enforces Pod
   Security `baseline`, not `restricted`, and the Kyverno Audit policies for
   non-root and a read-only root filesystem report it.
 - **Two read tools always fail.** `nodes_log` and `nodes_stats_summary` are

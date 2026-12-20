@@ -656,6 +656,9 @@ jobs:
           kubectl get events -A --sort-by=.lastTimestamp | tail -50 || true
           kubectl -n ai get externalsecrets,secrets || true
           kubectl -n monitoring logs job/grafana-mcp-token --tail=100 || true
+          kubectl -n ai describe pod open-webui-0 || true
+          kubectl -n ai logs open-webui-0 -c copy-app-data --tail=100 || true
+          kubectl -n ai logs open-webui-0 -c copy-app-data --previous --tail=100 || true
           kubectl -n ai logs statefulset/open-webui --tail=200 || true
           kubectl -n ai logs deploy/kubernetes-mcp-server --tail=100 || true
           kubectl -n ai logs deploy/grafana-mcp --tail=100 || true
