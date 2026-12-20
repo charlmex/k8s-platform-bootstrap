@@ -1,0 +1,55 @@
+# Who may connect to what in the ai namespace. The MCP servers have no login
+# of their own (Open WebUI calls them with none), so the network is their
+# access control: only Open WebUI's pod reaches them. Anything else in the
+# cluster, a tenant's pod included, gets no connection at all.
+#
+# Ingress only. Egress (Open WebUI to the model provider, Outline and
+# Keycloak; the MCP servers to the API server and Grafana) would need FQDN
+# rules, which plain NetworkPolicy doesn't have. docs/ai-assistant.md
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: ai
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# The chat UI, through Traefik (route.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: open-webui-from-traefik
+  namespace: ai
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: open-webui
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8080
+---
+# The MCP servers, from Open WebUI only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-servers-from-open-webui
+  namespace: ai
+spec:
+  podSelector:
+    matchLabels:
+      platform.charlmex.io/mcp-server: "true"
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: open-webui
+      ports:
+        - port: 8080
+        - port: 8000

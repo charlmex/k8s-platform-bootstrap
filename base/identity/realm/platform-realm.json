@@ -246,6 +246,40 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "open-webui",
+      "name": "AI assistant (Open WebUI)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${OPEN_WEBUI_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "${PLATFORM_SCHEME}://chat.${PLATFORM_DOMAIN}/oauth/oidc/callback"
+      ],
+      "webOrigins": [
+        "${PLATFORM_SCHEME}://chat.${PLATFORM_DOMAIN}"
+      ],
+      "attributes": {
+        "post.logout.redirect.uris": "${PLATFORM_SCHEME}://chat.${PLATFORM_DOMAIN}/auth"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
     }
   ]
 }

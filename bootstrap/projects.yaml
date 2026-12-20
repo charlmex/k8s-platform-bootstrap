@@ -82,6 +82,9 @@ spec:
     - https://argoproj.github.io/argo-helm
     # add-on (addons.platform.charlmex.io/rancher=true)
     - https://releases.rancher.com/server-charts/latest
+    # add-on (addons.platform.charlmex.io/ai=true). grafana-mcp comes from
+    # grafana-community above.
+    - https://helm.openwebui.com
     # disabled by default
     - https://falcosecurity.github.io/charts
     - https://charts.longhorn.io
@@ -103,6 +106,8 @@ spec:
     # Rancher (add-on). Only its own namespace: Rancher creates the rest of
     # what it runs (Fleet, its webhook) itself, outside ArgoCD.
     - {server: '*', namespace: cattle-system}
+    # AI assistant (add-on): Open WebUI and the MCP servers.
+    - {server: '*', namespace: ai}
     # kube-prometheus-stack creates Services in kube-system to scrape CoreDNS
     # and the kubelet.
     - {server: '*', namespace: kube-system}

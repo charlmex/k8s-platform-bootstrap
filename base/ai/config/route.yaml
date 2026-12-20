@@ -1,0 +1,16 @@
+# http://chat.localhost. Open WebUI has its own Keycloak login (OIDC), so no
+# sso middleware, as for Grafana and ArgoCD.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: open-webui
+  namespace: ai
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`chat.localhost`)
+      kind: Rule
+      services:
+        - name: open-webui
+          port: 80

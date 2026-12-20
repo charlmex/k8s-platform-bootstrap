@@ -10,8 +10,8 @@ Every UI logs in through Keycloak, the platform's single sign-on (realm `platfor
 
 | User | Group | Gets | Password |
 |---|---|---|---|
-| `platform-admin` | `platform-admins` | ArgoCD admin, Grafana Admin, Rancher admin, every UI | `scripts/bao.sh kv get -field=platform-admin platform/sso-users` |
-| `developer` | `developers` | ArgoCD read-only, Grafana Viewer, Rancher login with no access until a Project grants it, every UI | `scripts/bao.sh kv get -field=developer platform/sso-users` |
+| `platform-admin` | `platform-admins` | ArgoCD admin, Grafana Admin, Rancher admin, AI assistant admin, every UI | `scripts/bao.sh kv get -field=platform-admin platform/sso-users` |
+| `developer` | `developers` | ArgoCD read-only, Grafana Viewer, Rancher login with no access until a Project grants it, AI assistant user, every UI | `scripts/bao.sh kv get -field=developer platform/sso-users` |
 
 Both are generated per cluster by OpenBao when it first starts, and never committed. `scripts/bao.sh` runs the `bao` CLI inside an OpenBao pod as its operator, so it needs only kubectl ([docs/openbao.md](openbao.md)).
 
@@ -28,6 +28,7 @@ Both are generated per cluster by OpenBao when it first starts, and never commit
 | SeaweedFS S3 API | http://s3.localhost | signed requests only | doesn't run |
 | OpenBao (secret manager) | http://openbao.localhost | "Sign in with Keycloak": method OIDC ([openbao.md](openbao.md#logging-in)) | doesn't run (AWS Secrets Manager) |
 | Rancher (add-on, `RANCHER=1`) | http://rancher.localhost | "Log in with Keycloak" ([rancher.md](rancher.md)) | runs on the hub only; other clusters are imported |
+| AI assistant (add-on, `AI=1`) | http://chat.localhost | "Continue with Keycloak" ([ai-assistant.md](ai-assistant.md)) | not exposed |
 | Keycloak admin console | http://keycloak.localhost/admin | Keycloak bootstrap admin, below | `https://keycloak.<env-domain>/admin` |
 | demo-app (example tenant API) | http://demo.localhost | none, it's the team's public API ([tenants.md](tenants.md)) | not deployed |
 

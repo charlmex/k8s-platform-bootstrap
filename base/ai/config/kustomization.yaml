@@ -1,0 +1,34 @@
+# The AI assistant add-on's own configuration, synced by the ai-config
+# component (wave 1). The add-on runs only on clusters labelled
+# addons.platform.charlmex.io/ai=true (AI=1 scripts/kind-up.sh).
+# docs/ai-assistant.md, and ADR-0011 in the platform-engineering-handbook for
+# the guard rails.
+#
+#   namespace.yaml           the ai namespace
+#   open-webui-env.yaml      Open WebUI's secrets and its list of MCP servers,
+#                            from the secret store
+#   network-policies.yaml    only Traefik may reach Open WebUI, only Open WebUI
+#                            may reach the MCP servers
+#   grafana-mcp-token.yaml   a Viewer service account in Grafana for the
+#                            Grafana MCP server, and its token (a Job)
+#   route.yaml               http://chat.localhost
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - open-webui-env.yaml
+  - network-policies.yaml
+  - grafana-mcp-token.yaml
+  - route.yaml
+generatorOptions:
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: grafana-mcp-token
+    namespace: monitoring
+    files:
+      - grafana-mcp-token.py
+    options:
+      annotations:
+        # Before the Job (a Sync hook), so a change to the script makes the
+        # app OutOfSync and runs the Job again.
+        argocd.argoproj.io/sync-wave: "-1"

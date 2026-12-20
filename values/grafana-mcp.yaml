@@ -1,0 +1,89 @@
+# Grafana's MCP server (grafana/mcp-grafana): lets the AI assistant search
+# dashboards and query Prometheus, Loki and alert rules, as a Grafana Viewer,
+# with every write tool removed. docs/ai-assistant.md
+
+grafana:
+  url: http://kube-prometheus-stack-grafana.monitoring.svc
+  # No token here: GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE below.
+
+# Identity: the "ai-assistant" Grafana service account, role Viewer, whose
+# token the grafana-mcp-token Job (base/ai/config) creates and keeps in the
+# grafana-mcp-token Secret. Mounted as a file, which mcp-grafana reads on
+# every request, so a new token is picked up without a restart. optional:
+# the pod starts before the Job has run on a new cluster, and calls fail
+# until the file appears instead of the pod failing to start.
+env:
+  GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE: /var/run/grafana-token/token
+volumes:
+  - name: grafana-token
+    secret:
+      secretName: grafana-mcp-token
+      optional: true
+volumeMounts:
+  - name: grafana-token
+    mountPath: /var/run/grafana-token
+    readOnly: true
+
+# Callers must send this bearer token (MCP_GRAFANA_SERVER_TOKEN). Only Open
+# WebUI has it (base/ai/config/open-webui-env.yaml), on top of the
+# NetworkPolicy that only lets Open WebUI connect. From the secret store, not
+# the chart's generated one: the chart keeps that stable with lookup, which
+# ArgoCD doesn't run, so it would change on every sync.
+serverAuth:
+  tokenSecret:
+    name: grafana-mcp-auth
+    key: token
+
+# Second fence after the Viewer role: the tools that create or change
+# dashboards, alert rules, annotations, folders and incidents aren't even
+# registered, so the model is never offered them.
+disableWrite: true
+# Categories that need plugins or services this platform doesn't have, or
+# that only add tokens to every prompt. "api" too: grafana_api_request calls
+# any Grafana endpoint, and the named tools already cover what the assistant
+# needs, each with a permission check of its own. "docs" searches grafana.com,
+# a request leaving the network for no platform data.
+disabledCategories:
+  - api
+  - docs
+  - tempo
+  - provisioning
+  - plugin
+  - oncall
+  - incident
+  - asserts
+  - pyroscope
+  - assistant
+  - admin
+  - rendering
+  - elasticsearch
+  - quickwit
+  - influxdb
+  - cloudwatch
+  - xray
+  - cloudlogging
+  - azuremonitor
+  - graphite
+  - sql
+
+extraArgs:
+  # Streamable HTTP at :8000/mcp (the image defaults to SSE), which is what
+  # Open WebUI speaks.
+  - --transport=streamable-http
+  # One log line per tool call with the Grafana identity that ran it; never
+  # the token. In Loki next to the other MCP server's calls.
+  - --log-tool-calls
+  # It reports anonymous usage statistics to stats.grafana.org by default.
+  # Nothing leaves the cluster that nobody decided on.
+  - --usage-stats=disabled
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+podLabels:
+  # The NetworkPolicies in base/ai/config let only Open WebUI in.
+  platform.charlmex.io/mcp-server: "true"

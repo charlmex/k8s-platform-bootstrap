@@ -17,9 +17,10 @@ profile: full
 # turn that add-on on, with a label addons.platform.charlmex.io/<name>=true
 # (the ApplicationSet passes it in). For components that are worth having but
 # too big to run on every laptop and in every CI run. kind-up.sh sets the
-# label from an environment variable, e.g. RANCHER=1.
+# label from an environment variable, e.g. RANCHER=1 or AI=1.
 addons:
   rancher: false
+  ai: false
 
 # Where the values files and plain manifests come from. Every component reads
 # them at this revision, so promoting an environment to a new release of the
@@ -379,6 +380,55 @@ components:
     namespace: cattle-system
     path: base/rancher
     syncOptions: [SkipDryRunOnMissingResource=true, ServerSideApply=true]
+
+  # AI assistant (add-on: AI=1 scripts/kind-up.sh). A chat UI behind the
+  # platform's Keycloak login, whose model can call read-only MCP servers for
+  # Kubernetes and Grafana (and Outline, when an instance is configured). Who
+  # may use it, what it may touch and what gets logged: docs/ai-assistant.md
+  # and ADR-0011 in the platform-engineering-handbook. Each MCP server is its
+  # own component, so an environment can turn one off.
+  ai-config:
+    # The ai namespace, Open WebUI's secrets and MCP server list, the
+    # NetworkPolicies, Grafana's Viewer service account for the MCP server,
+    # and the route (base/ai/config). Grafana and Keycloak first.
+    enabled: true
+    addon: ai
+    wave: 1
+    namespace: ai
+    path: base/ai/config
+    syncOptions: [SkipDryRunOnMissingResource=true]
+
+  kubernetes-mcp:
+    # Read-only Kubernetes MCP server, with its own ClusterRole (no Secrets,
+    # no exec, no writes) (base/ai/kubernetes-mcp).
+    enabled: true
+    addon: ai
+    wave: 2
+    namespace: ai
+    path: base/ai/kubernetes-mcp
+
+  grafana-mcp:
+    # Grafana's MCP server, as a Viewer with the write tools removed.
+    enabled: true
+    addon: ai
+    wave: 2
+    namespace: ai
+    chart:
+      repoURL: https://grafana-community.github.io/helm-charts
+      name: grafana-mcp
+      version: 0.47.0
+
+  open-webui:
+    # The chat UI at http://chat.localhost, Keycloak login, groups decide the
+    # role. Last, so the MCP servers it lists are already up.
+    enabled: true
+    addon: ai
+    wave: 3
+    namespace: ai
+    chart:
+      repoURL: https://helm.openwebui.com
+      name: open-webui
+      version: 19.3.0
 
   # Off by default: each needs something a laptop kind cluster does not have.
   falco:

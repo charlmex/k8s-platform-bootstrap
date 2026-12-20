@@ -1,0 +1,114 @@
+# Open WebUI's secrets, and the list of MCP servers it may call, as one Secret
+# (open-webui-env) that values/open-webui.yaml reads. Values come from two
+# entries in the platform secret store:
+#
+#   sso-clients   open-webui        OIDC client secret (Keycloak has the same)
+#   ai            webui-secret-key  signs Open WebUI's sessions
+#                 grafana-mcp-caller-token  Open WebUI's bearer token for the
+#                                   Grafana MCP server (which gets it below)
+#                 llm-api-key       the model provider's key (empty until set)
+#                 outline-url       an Outline instance, e.g.
+#                                   https://docs.example.com (empty: no Outline)
+#                 outline-api-key   an Outline API key, read scope
+#
+# On dev, OpenBao generated the first two and left the others empty
+# (base/openbao/init.hcl). To use a model and Outline:
+#
+#   scripts/bao.sh kv patch platform/ai llm-api-key=-          (paste, Ctrl-D)
+#   scripts/bao.sh kv patch platform/ai outline-url=https://docs.example.com outline-api-key=-
+#
+# External Secrets picks the change up within refreshInterval; restart Open
+# WebUI to read it (kubectl -n ai rollout restart statefulset open-webui).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: open-webui-env
+  namespace: ai
+spec:
+  refreshInterval: 10m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: platform
+  target:
+    name: open-webui-env
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      data:
+        OAUTH_CLIENT_SECRET: "{{ .client_secret }}"
+        WEBUI_SECRET_KEY: "{{ .webui_secret_key }}"
+        OPENAI_API_KEYS: "{{ .llm_api_key }}"
+        # The MCP servers, as Open WebUI's TOOL_SERVER_CONNECTIONS. Each entry:
+        #   url          the server's Streamable HTTP endpoint
+        #   auth_type    the MCP servers hold their own identity (a
+        #                ServiceAccount, a Grafana service account), so the
+        #                user's identity isn't passed on. Kubernetes: none, the
+        #                NetworkPolicy decides who reaches it. Grafana: a
+        #                bearer token as well. Outline: its API key.
+        #   access_grants  "*": every user who could log in (platform-admins
+        #                and developers). The servers are read-only, so
+        #                there is nothing to grant per group.
+        # Turning off the kubernetes-mcp or grafana-mcp component? Remove its
+        # entry here too, or the assistant offers a server that isn't there.
+        TOOL_SERVER_CONNECTIONS: |
+          [
+            {
+              "type": "mcp",
+              "url": "http://kubernetes-mcp-server.ai.svc:8080/mcp",
+              "path": "",
+              "auth_type": "none",
+              "key": "",
+              "config": {"enable": true, "access_grants": [{"principal_type": "user", "principal_id": "*", "permission": "read"}]},
+              "info": {"id": "kubernetes", "name": "Kubernetes (read-only)", "description": "Pods, logs, events, workloads, ArgoCD apps, rollouts and policy reports on this cluster. Read-only; cannot see Secrets."}
+            },
+            {
+              "type": "mcp",
+              "url": "http://grafana-mcp.ai.svc:8000/mcp",
+              "path": "",
+              "auth_type": "bearer",
+              "key": "{{ .grafana_mcp_caller_token }}",
+              "config": {"enable": true, "access_grants": [{"principal_type": "user", "principal_id": "*", "permission": "read"}]},
+              "info": {"id": "grafana", "name": "Grafana (read-only)", "description": "Dashboards, Prometheus metrics, Loki logs and alert rules, as a Grafana Viewer."}
+            }{{ if .outline_url }},
+            {
+              "type": "mcp",
+              "url": "{{ .outline_url | trimSuffix "/" }}/mcp",
+              "path": "",
+              "auth_type": "bearer",
+              "key": "{{ .outline_api_key }}",
+              "config": {"enable": true, "access_grants": [{"principal_type": "user", "principal_id": "*", "permission": "read"}]},
+              "info": {"id": "outline", "name": "Outline", "description": "The team's documentation: runbooks, ADRs, how-tos. Search and read."}
+            }{{ end }}
+          ]
+  data:
+    - secretKey: client_secret
+      remoteRef: {key: sso-clients, property: open-webui}
+    - secretKey: webui_secret_key
+      remoteRef: {key: ai, property: webui-secret-key}
+    - secretKey: grafana_mcp_caller_token
+      remoteRef: {key: ai, property: grafana-mcp-caller-token}
+    - secretKey: llm_api_key
+      remoteRef: {key: ai, property: llm-api-key}
+    - secretKey: outline_url
+      remoteRef: {key: ai, property: outline-url}
+    - secretKey: outline_api_key
+      remoteRef: {key: ai, property: outline-api-key}
+---
+# The same token, for the Grafana MCP server (serverAuth.tokenSecret in
+# values/grafana-mcp.yaml).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: grafana-mcp-auth
+  namespace: ai
+spec:
+  refreshInterval: 10m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: platform
+  target:
+    name: grafana-mcp-auth
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef: {key: ai, property: grafana-mcp-caller-token}

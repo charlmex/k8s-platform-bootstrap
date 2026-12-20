@@ -528,3 +528,137 @@ jobs:
           kubectl get events -A --sort-by=.lastTimestamp | tail -50 || true
           kubectl -n cattle-system logs deploy/rancher --tail=200 || true
           kubectl get authconfig keycloakoidc -o yaml || true
+
+  ai:
+    # The AI assistant add-on, in its own job like Rancher: lite profile plus
+    # what the assistant needs (Keycloak, Grafana, External Secrets, OpenBao)
+    # and the add-on itself. No model is called (CI has no provider key, and
+    # the answer of a model isn't something to assert on); what is checked is
+    # every guard rail around it: who can log in and as what, what the MCP
+    # servers offer and refuse, and who can reach them.
+    name: kind + AI assistant add-on (lite)
+    needs: static
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: helm/kind-action@v1.15.2
+        with:
+          version: v0.33.0
+          config: bootstrap/kind-config.yaml
+          cluster_name: platform
+
+      - name: Install ArgoCD and sync the lite platform with the AI assistant at this commit
+        env:
+          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          SKIP_CLUSTER: "1"
+          PROFILE: lite
+          AI: "1"
+        run: scripts/kind-up.sh
+
+      - name: Wait for every app to be Synced and Healthy
+        env:
+          TIMEOUT: "1200"
+        run: scripts/wait-for-apps.sh
+
+      - name: Open WebUI logs in with Keycloak, role by group
+        run: |
+          set -x
+          kubectl -n argocd get application dev-ai-config dev-kubernetes-mcp dev-grafana-mcp dev-open-webui
+          curl -fsS --retry 20 --retry-delay 6 --retry-all-errors http://chat.localhost/health; echo
+          secret() { scripts/bao.sh kv get -field="$1" platform/sso-users; }
+          # $1 user. Logs in through Keycloak and prints Open WebUI's view of
+          # that user (/api/v1/auths/, with the session cookie it set).
+          login() {
+            SSO_PASSWORD=$(secret "$1") scripts/sso-login.py http://chat.localhost/oauth/oidc/login "$1" \
+              http://chat.localhost/api/v1/auths/ | tail -1 | jq -c '.body | fromjson | {name, role}'
+          }
+          set +x   # keep the passwords out of the log
+          # platform-admin first: Open WebUI makes its first user an admin
+          # whatever the groups say (docs/ai-assistant.md).
+          admin=$(login platform-admin)
+          dev=$(login developer)
+          set -x
+          jq -e '.role == "admin"' <<<"$admin"
+          jq -e '.role == "user"' <<<"$dev"
+          # No local accounts: the sign-up endpoint is closed.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+            -d '{"name":"x","email":"x@example.com","password":"x"}' http://chat.localhost/api/v1/auths/signup)" = 403
+
+      - name: MCP servers are read-only and reachable only from Open WebUI
+        run: |
+          set -x
+          # Calls are made from inside the Open WebUI pod, the one place the
+          # NetworkPolicies let them come from.
+          mcp() { kubectl -n ai exec -i open-webui-0 -c open-webui -- env MCP_TOKEN="${MCP_TOKEN:-}" python3 - "$@" < scripts/mcp-call.py; }
+          tools() { jq -c '[.tools[].name] | sort'; }
+
+          # Kubernetes: read tools only.
+          k8s=http://kubernetes-mcp-server.ai.svc:8080/mcp
+          names=$(mcp "$k8s" tools/list | tools); echo "$names"
+          jq -e 'index("pods_list_in_namespace") != null and index("pods_log") != null' <<<"$names"
+          jq -e '[.[] | select(test("delete|create|update|scale|exec|run$|install"))] | length == 0' <<<"$names"
+          # It reads what the ClusterRole allows...
+          mcp "$k8s" tools/call '{"name": "pods_list_in_namespace", "arguments": {"namespace": "ai"}}' |
+            jq -e '.isError != true and (.content[0].text | test("open-webui"))'
+          # ...and no Secret, anywhere: refused before the API server is asked.
+          # (A JSON-RPC error makes mcp-call.py exit 1; a tool error comes
+          # back as isError. Either is a refusal.)
+          if out=$(mcp "$k8s" tools/call '{"name": "resources_get", "arguments": {"apiVersion": "v1", "kind": "Secret", "namespace": "monitoring", "name": "grafana-admin"}}'); then
+            echo "$out"; jq -e '.isError == true' <<<"$out"
+          fi
+          ! grep -q admin-password <<<"${out:-}"
+          # The ServiceAccount itself can't either, should the client fence go.
+          test "$(kubectl auth can-i get secrets -A --as system:serviceaccount:ai:kubernetes-mcp-server)" = no
+          test "$(kubectl auth can-i create pods/exec -A --as system:serviceaccount:ai:kubernetes-mcp-server)" = no
+          test "$(kubectl auth can-i delete deployments -A --as system:serviceaccount:ai:kubernetes-mcp-server)" = no
+
+          # Grafana: a token is required, write tools aren't offered, and the
+          # Viewer service account works.
+          gmcp=http://grafana-mcp.ai.svc:8000/mcp
+          if MCP_TOKEN= mcp "$gmcp" tools/list; then echo "Grafana MCP answered without a token"; exit 1; fi
+          MCP_TOKEN=$(kubectl -n ai get secret grafana-mcp-auth -o jsonpath='{.data.token}' | base64 -d)
+          echo "::add-mask::$MCP_TOKEN"
+          export MCP_TOKEN
+          names=$(mcp "$gmcp" tools/list | tools); echo "$names"
+          jq -e 'index("search_dashboards") != null and index("query_prometheus") != null' <<<"$names"
+          jq -e '[.[] | select(test("^(update|create|delete|patch)_"))] | length == 0' <<<"$names"
+          mcp "$gmcp" tools/call '{"name": "search_dashboards", "arguments": {"query": ""}}' | jq -e '.isError != true'
+          grafana_pw=$(kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)
+          echo "::add-mask::$grafana_pw"
+          curl -fsS -u "admin:$grafana_pw" 'http://grafana.localhost/api/serviceaccounts/search?query=ai-assistant' |
+            jq -e '.serviceAccounts[0].role == "Viewer"'
+          unset MCP_TOKEN
+
+          # Open WebUI lists exactly the servers from git.
+          kubectl -n ai get secret open-webui-env -o jsonpath='{.data.TOOL_SERVER_CONNECTIONS}' | base64 -d |
+            jq -e '[.[].info.id] == ["kubernetes", "grafana"]'
+
+          # Every tool call above is in the servers' logs (the audit trail).
+          kubectl -n ai logs deploy/kubernetes-mcp-server --tail=500 | grep -q 'tool_name="pods_list_in_namespace"'
+          kubectl -n ai logs deploy/grafana-mcp --tail=500 | grep -q search_dashboards
+
+          # A pod anywhere else gets no connection to either server.
+          for url in "$k8s" "$gmcp"; do
+            if kubectl run np-test -n default --image=curlimages/curl:8.11.1 --restart=Never --rm -i --quiet \
+                 --overrides="{\"spec\":{\"containers\":[{\"name\":\"np-test\",\"image\":\"curlimages/curl:8.11.1\",\"args\":[\"-sS\",\"-m\",\"5\",\"-o\",\"/dev/null\",\"$url\"],\"resources\":{\"requests\":{\"cpu\":\"10m\",\"memory\":\"16Mi\"},\"limits\":{\"memory\":\"32Mi\"}}}]}}"; then
+              echo "a pod in the default namespace reached $url"; exit 1
+            fi
+          done
+
+      - name: Dump state on failure
+        if: failure()
+        run: |
+          kubectl -n argocd get applications -o wide || true
+          kubectl -n argocd get application dev-ai-config dev-kubernetes-mcp dev-grafana-mcp dev-open-webui -o yaml | yq '.status.conditions, .status.operationState' || true
+          kubectl get pods -A || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -50 || true
+          kubectl -n ai get externalsecrets,secrets || true
+          kubectl -n monitoring logs job/grafana-mcp-token --tail=100 || true
+          kubectl -n ai describe pod open-webui-0 || true
+          kubectl -n ai logs open-webui-0 -c copy-app-data --tail=100 || true
+          kubectl -n ai logs open-webui-0 -c copy-app-data --previous --tail=100 || true
+          kubectl -n ai logs statefulset/open-webui --tail=200 || true
+          kubectl -n ai logs deploy/kubernetes-mcp-server --tail=100 || true
+          kubectl -n ai logs deploy/grafana-mcp --tail=100 || true

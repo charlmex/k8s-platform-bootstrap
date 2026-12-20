@@ -8,8 +8,9 @@
 #   prod      argocd cluster add <ctx> --name prod --label platform.charlmex.io/env=prod
 #
 # Optional labels: platform.charlmex.io/profile=lite (skip heavy components),
-# addons.platform.charlmex.io/rancher=true (run Rancher there, see
-# platform/values.yaml).
+# addons.platform.charlmex.io/rancher=true (run Rancher there),
+# addons.platform.charlmex.io/ai=true (the AI assistant), see
+# platform/values.yaml.
 #
 # Clusters are registered (that needs credentials, which never go in git);
 # what runs on them is declared here.
@@ -57,6 +58,8 @@ spec:
             # cluster is labelled addons.platform.charlmex.io/<name>=true
             - name: addons.rancher
               value: '{{ index .metadata.labels "addons.platform.charlmex.io/rancher" | default "false" }}'
+            - name: addons.ai
+              value: '{{ index .metadata.labels "addons.platform.charlmex.io/ai" | default "false" }}'
       destination:
         # The generated Applications live in this ArgoCD's namespace; each one
         # deploys to the cluster set in cluster.server above.

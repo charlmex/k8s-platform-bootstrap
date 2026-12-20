@@ -174,6 +174,26 @@ initialize "secrets" {
         oauth2-proxy-cookie = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
         rancher             = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
         openbao             = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
+        open-webui          = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
+      }
+    }
+  }
+  # The AI assistant add-on (base/ai/config/open-webui-env.yaml). Open WebUI's
+  # session key and the Grafana MCP server's caller token are generated; the model provider's key and Outline's URL and
+  # key are external, so they start empty and a person sets them
+  # (scripts/bao.sh kv patch platform/ai llm-api-key=-). Created on every
+  # cluster, used only where the add-on runs.
+  request "ai" {
+    operation = "update"
+    path      = "platform/data/ai"
+    data = {
+      data = {
+        webui-secret-key = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
+        # What Open WebUI sends to the Grafana MCP server as a bearer token.
+        grafana-mcp-caller-token = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
+        llm-api-key      = ""
+        outline-url      = ""
+        outline-api-key  = ""
       }
     }
   }

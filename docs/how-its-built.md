@@ -26,6 +26,7 @@ step-by-step learning paths linked along the way.
   - [11. Backups: Velero and SeaweedFS](#11-backups-velero-and-seaweedfs)
   - [12. Hardening](#12-hardening)
   - [13. CI and upgrades](#13-ci-and-upgrades)
+  - [14. AI assistant (add-on)](#14-ai-assistant-add-on)
 
 ## Learn it step by step
 
@@ -277,3 +278,22 @@ Not one component, but choices across all of them:
 - **Where:** `.github/workflows/validate.yaml`, `scripts/validate.sh`,
   `scripts/render.sh`, `renovate.json`.
 - **Learn:** [Deploy the whole platform in CI](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/lessons-learned/deploy-the-whole-platform-in-ci.md).
+
+### 14. AI assistant (add-on)
+
+- **What:** `AI=1 scripts/kind-up.sh` adds Open WebUI at http://chat.localhost,
+  logging in with Keycloak, whose model answers by calling MCP servers: a
+  read-only Kubernetes one, Grafana's as a Viewer, and the team's Outline
+  when it's configured.
+- **Why:** most of an incident is finding the right question to ask, and a
+  model that can run the query itself gets there faster. The value is in
+  the guard rails more than the chat: read-only identities, write tools not
+  even offered, NetworkPolicies, every tool call in Loki, and a model chosen
+  by what data may leave the network. It's an add-on because it costs about
+  1 GB and needs a model you bring.
+- **Where:** `base/ai/`, `values/open-webui.yaml`, `values/grafana-mcp.yaml`,
+  [ai-assistant.md](ai-assistant.md).
+- **Learn:** [ADR-0011 AI assistant guard rails](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0011-ai-assistant-guardrails.md),
+  [Grafana and LLMs](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/observability/grafana-and-llms.md),
+  and the [Snowstorm LLM lab](https://github.com/charlmex/Snowstorm-Terminology-Server/blob/main/docs/llm-local-lab.md)
+  for an MCP server built for one domain.

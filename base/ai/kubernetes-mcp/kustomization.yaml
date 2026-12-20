@@ -1,0 +1,25 @@
+# The Kubernetes MCP server (containers/kubernetes-mcp-server): lets the AI
+# assistant read the cluster, never change it. The kubernetes-mcp component
+# (add-on ai), next to Open WebUI in the ai namespace.
+#
+# Our own manifests rather than the upstream chart, which is published only
+# as an OCI artifact: they are six small objects, and the ClusterRole is the
+# guard rail that matters, so it should be ours to review line by line.
+#
+#   rbac.yaml        a ServiceAccount and a read-only ClusterRole: no Secrets,
+#                    no exec, no port-forward, no node proxy, no writes
+#   config.toml      read_only, core toolset only, Secrets denied again in the
+#                    client, always the ServiceAccount's identity
+#   deployment.yaml  the server, Streamable HTTP on :8080/mcp
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ai
+resources:
+  - rbac.yaml
+  - deployment.yaml
+generatorOptions:
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: kubernetes-mcp-server
+    files:
+      - config.toml

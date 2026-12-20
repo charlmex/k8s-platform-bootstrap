@@ -1,0 +1,43 @@
+# kubernetes-mcp-server configuration
+# (https://github.com/containers/kubernetes-mcp-server/blob/main/docs/configuration.md).
+#
+# Everything here is a second fence. The first, and the one to rely on, is the
+# ClusterRole in rbac.yaml: upstream calls these settings "best-effort
+# guardrails" that hide tools but don't change what the identity may do.
+
+# Streamable HTTP at /mcp. stateless: no change notifications, so a restart or
+# a second replica doesn't break a client's session.
+port = "8080"
+stateless = true
+
+# 5 logs every tool call with its name and arguments (klog
+# mcp.tool_call.tool_name=...), so the call is in Loki next to Open WebUI's
+# audit entry for the chat message that caused it. Authorization headers are
+# never logged.
+log_level = 5
+
+# Only tools annotated readOnlyHint=true are registered: no create, apply,
+# delete, scale, exec or helm install, whatever the model asks for.
+read_only = true
+
+# core: pods, logs, events, generic resource get/list. Not "config" (kubeconfig
+# tools, meaningless in a pod) and not "helm" (install and uninstall).
+toolsets = ["core"]
+
+# Always the pod's ServiceAccount. "passthrough" (upstream's default) would
+# forward any Authorization header a client sends to the API server; Open WebUI
+# sends none, and this makes sure no client can bring its own identity.
+cluster_provider_strategy = "in-cluster"
+cluster_auth_mode = "kubeconfig"
+
+# Refused in the client before a request is sent, and hidden from discovery,
+# even if the ClusterRole is ever widened by mistake.
+[[denied_resources]]
+group = ""
+version = "v1"
+kind = "Secret"
+
+[[denied_resources]]
+group = "rbac.authorization.k8s.io"
+version = "v1"
+kind = ""
