@@ -227,6 +227,27 @@ scripts/kind-up.sh             # or PROFILE=lite scripts/kind-up.sh on a small m
 scripts/wait-for-apps.sh
 ```
 
+The profile and the two add-ons are independent switches, so any combination works in one command, for example both add-ons on the full platform:
+
+```bash
+RANCHER=1 AI=1 scripts/kind-up.sh
+```
+
+How much to give Docker (Docker Desktop's or WSL's memory and CPU limit), by combination:
+
+| Command | Free memory needed | Docker memory limit | CPUs |
+|---|---|---|---|
+| `PROFILE=lite scripts/kind-up.sh` | about 5 GB | 8 GB | 4 |
+| `scripts/kind-up.sh` | about 7 GB | 12 GB | 4, 6 is smoother |
+| `AI=1 scripts/kind-up.sh` | about 8 GB | 12 GB | 6 |
+| `RANCHER=1 scripts/kind-up.sh` | about 8.5 GB | 12 GB | 6 |
+| `RANCHER=1 AI=1 scripts/kind-up.sh` | about 9.5 GB | 16 GB | 8 |
+| `PROFILE=lite RANCHER=1 AI=1 scripts/kind-up.sh` | about 7.5 GB | 12 GB | 6 |
+
+The memory figures add up each component's requests and what it settles at once running; the CPU column is from experience rather than measured. Startup is the CPU peak: Keycloak, Kyverno, Rancher and Open WebUI all start at once, and a full profile plus the AI add-on on a 4-CPU, 11 GB machine kept the node CPU-starved and restarting pods (the [AI assistant's own diagnosis](docs/ai-assistant.md#what-it-looks-like) of exactly that). CI tests each add-on on its own (lite profile plus Rancher, lite profile plus AI), not both together.
+
+You can turn an add-on on or off later without recreating the cluster: `kubectl -n argocd label secret cluster-dev addons.platform.charlmex.io/ai=true --overwrite` (or `rancher`, or `=false` to remove it).
+
 Then open any of these and log in with Keycloak as `platform-admin` (password: `scripts/bao.sh kv get -field=platform-admin platform/sso-users`):
 
 | What | URL |

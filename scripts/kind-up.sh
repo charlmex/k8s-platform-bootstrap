@@ -5,6 +5,7 @@
 #   PROFILE=lite scripts/kind-up.sh    # skip heavy components (less memory)
 #   RANCHER=1 scripts/kind-up.sh       # add Rancher (about 1.5 GB more), docs/rancher.md
 #   AI=1 scripts/kind-up.sh            # add the AI assistant (about 1 GB more), docs/ai-assistant.md
+#   RANCHER=1 AI=1 scripts/kind-up.sh  # both add-ons (16 GB for Docker, 8 CPUs: README, Run it locally)
 #   REVISION=<sha> scripts/kind-up.sh  # sync a branch or commit instead (used by CI)
 #   SKIP_CLUSTER=1 scripts/kind-up.sh  # reuse an existing cluster/context
 #
