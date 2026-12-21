@@ -100,11 +100,23 @@ Open WebUI talks to any OpenAI-compatible API. Which one is two values in the
 | `llm-base-url` | the provider's OpenAI-compatible base URL | `https://api.openai.com/v1` |
 | `llm-api-key` | the provider's API key | no models |
 
-| Provider | `llm-base-url` |
-|---|---|
-| Anthropic (Claude) | `https://api.anthropic.com/v1` |
-| OpenAI | `https://api.openai.com/v1` (or leave it empty) |
-| A gateway (LiteLLM) or a self-hosted model (vLLM, Ollama) | its `/v1` URL |
+The provider is picked once per cluster, by whoever runs the platform, not
+by each user. That's deliberate: what the tools return (pod names, log lines,
+document text) goes to the provider, so where it may go is a data-control
+decision for the platform team, reviewed like any other ([Choosing a
+model](#choosing-a-model)). Users then choose among that provider's models in
+the chat's model menu; they can't add connections of their own.
+
+| Provider | `llm-base-url` | Key from | Data leaves the network |
+|---|---|---|---|
+| Anthropic (Claude) | `https://api.anthropic.com/v1` | Anthropic Console | yes |
+| OpenAI | `https://api.openai.com/v1` (or leave it empty) | OpenAI platform | yes |
+| Ollama on a machine you run | `http://<host>:11434/v1` | any non-empty value | no |
+| vLLM on a machine you run | `http://<host>:8000/v1` | its `--api-key`, if set | no |
+| A gateway (LiteLLM) in front of several | its `/v1` URL | the gateway's key | depends on what it routes to |
+
+A gateway is also how to offer more than one provider at once: Open WebUI
+sees one connection, the gateway decides which model goes where.
 
 For Claude, with a key from the Anthropic Console:
 
