@@ -50,6 +50,16 @@ flowchart LR
 
 Problems hit while building it are written up in the handbook's [troubleshooting section](https://github.com/charlmex/platform-engineering-handbook/tree/main/docs/troubleshooting).
 
+## Screenshots
+
+From a dev cluster run with this repo, not mock-ups: [docs/screenshots.md](docs/screenshots.md) has Keycloak single sign-on, Grafana, Alertmanager, Traefik, OpenBao and the AI assistant.
+
+| Keycloak login for every UI | Grafana with live data |
+|---|---|
+| ![Grafana login with Sign in with Keycloak](docs/images/ui/grafana-login.png) | ![Grafana USE Method cluster dashboard](docs/images/ui/grafana-use-cluster.png) |
+| **OpenBao, logged in through Keycloak** | **AI assistant tracing restarts to a CPU-starved node** |
+| ![OpenBao secrets engines](docs/images/ui/openbao-secrets-engines.png) | ![AI assistant cluster-health answer](docs/images/ai-assistant-cluster-health.png) |
+
 ## Quickstart
 
 Needs Docker, kind, kubectl and about 7 GB of free memory (5 GB with `PROFILE=lite`). Details in [Run it locally](#run-it-locally).
@@ -87,7 +97,7 @@ Every environment gets:
 
 **Add-on: Rancher.** `RANCHER=1 scripts/kind-up.sh` adds Rancher (`rancher/rancher` 2.16.0, about 1.5 GB more) at http://rancher.localhost, with Keycloak login, `platform-admins` as Rancher admins and developers starting with no access until a Project grants it. It runs only on clusters labelled `addons.platform.charlmex.io/rancher=true`, and has its own CI job. See [docs/rancher.md](docs/rancher.md).
 
-**Add-on: AI assistant.** `AI=1 scripts/kind-up.sh` adds a chat assistant at http://chat.localhost (Open WebUI `open-webui` 19.3.0, about 1 GB more) that logs in with Keycloak and answers by calling read-only MCP servers: Kubernetes (`containers/kubernetes-mcp-server` v0.2.0, its own ClusterRole, no Secrets, no exec, no writes) and Grafana (`grafana-community/grafana-mcp` 0.47.0, a Viewer service account, write tools removed), plus the team's Outline once its URL and key are in the secret store. You bring the model: any OpenAI-compatible API, or a self-hosted one when logs may hold personal data. It runs only on clusters labelled `addons.platform.charlmex.io/ai=true`, and has its own CI job that checks every guard rail without calling a model. See [docs/ai-assistant.md](docs/ai-assistant.md).
+**Add-on: AI assistant.** `AI=1 scripts/kind-up.sh` adds a chat assistant at http://chat.localhost (Open WebUI `open-webui` 19.3.0, about 1 GB more) that logs in with Keycloak and answers by calling read-only MCP servers: Kubernetes (`containers/kubernetes-mcp-server` v0.2.0, its own ClusterRole, no Secrets, no exec, no writes) and Grafana (`grafana-community/grafana-mcp` 0.47.0, a Viewer service account, write tools removed), plus the team's Outline once its URL and key are in the secret store. You bring the model: any OpenAI-compatible API, or a self-hosted one when logs may hold personal data. It runs only on clusters labelled `addons.platform.charlmex.io/ai=true`, and has its own CI job that checks every guard rail without calling a model. See [docs/ai-assistant.md](docs/ai-assistant.md), which also has [what it looks like](docs/ai-assistant.md#what-it-looks-like): asked which pods were unhealthy on an overloaded laptop cluster, Claude traced a dozen restarting pods to one CPU-starved node, through the Kubernetes and Grafana MCP servers, read-only.
 
 Falco and Longhorn are in the component list in `platform/values.yaml` but disabled, because each needs something a laptop kind cluster does not have (see the comment on each). An environment turns one on with `enabled: true` in its `platform/envs/<env>.yaml`.
 

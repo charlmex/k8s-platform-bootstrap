@@ -19,6 +19,7 @@ every change, every tool call logged, and no patient data sent to a hosted
 model) is ADR-0011 in the
 [platform-engineering-handbook](https://github.com/charlmex/platform-engineering-handbook/blob/main/docs/architecture/decisions/0011-ai-assistant-guardrails.md).
 
+- [What it looks like](#what-it-looks-like)
 - [Turning it on](#turning-it-on)
 - [Logging in](#logging-in)
 - [Connecting a model](#connecting-a-model)
@@ -30,6 +31,31 @@ model) is ADR-0011 in the
 - [CI](#ci)
 - [Known limits](#known-limits)
 - [Troubleshooting](#troubleshooting)
+
+## What it looks like
+
+From a dev cluster on an overloaded laptop, with Claude Opus 5.5 as the
+model (Anthropic, through `llm-base-url`).
+
+**"Are any pods in the cluster not running or restarting often?"** The model
+lists the pods and their events through the Kubernetes server, tries the
+node's stats and is refused (the ClusterRole leaves out `nodes/proxy`), so it
+goes to Prometheus through the Grafana server instead. It finds the real
+cause, a CPU-starved node, behind a dozen pods that looked broken one by one,
+and says what it couldn't confirm.
+
+![The assistant tracing a dozen restarting pods to one CPU-starved node, using the Kubernetes and Grafana MCP servers](images/ai-assistant-cluster-health.png)
+
+**"Using Prometheus, what are the top 5 pods by memory, and how close is the
+node to its limit?"** Six PromQL queries through the Grafana server, read as
+a Grafana Viewer: memory use is fine, but the limits add up to 121% of the
+node.
+
+![The assistant answering a memory question with PromQL through the Grafana MCP server](images/ai-assistant-memory.png)
+
+Both answers come from read-only tools: the assistant can say what to do
+(lower the load, reserve memory for the system) but can't do it. A change
+still goes through a pull request.
 
 ## Turning it on
 
