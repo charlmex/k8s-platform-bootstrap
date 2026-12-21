@@ -65,7 +65,7 @@ generates for it on first start (`base/openbao/init.hcl` only runs once):
 ```bash
 scripts/bao.sh kv patch platform/sso-clients open-webui="$(openssl rand -hex 32)"
 scripts/bao.sh kv put platform/ai webui-secret-key="$(openssl rand -hex 32)" \
-  grafana-mcp-caller-token="$(openssl rand -hex 32)" llm-api-key= outline-url= outline-api-key=
+  grafana-mcp-caller-token="$(openssl rand -hex 32)" llm-base-url= llm-api-key= outline-url= outline-api-key=
 kubectl -n identity rollout restart statefulset keycloak   # re-imports the realm with the new client
 ```
 
@@ -92,15 +92,34 @@ purpose: which model, which tools, who may use them, all reviewed in a PR.
 
 ## Connecting a model
 
-Open WebUI talks to any OpenAI-compatible API. The base URL is
-`openaiBaseApiUrls` in `values/open-webui.yaml`; the key is `llm-api-key` in
-the `platform/ai` entry of the secret store, empty on a new cluster:
+Open WebUI talks to any OpenAI-compatible API. Which one is two values in the
+`platform/ai` entry of the secret store, both empty on a new cluster:
+
+| Key | What | Empty means |
+|---|---|---|
+| `llm-base-url` | the provider's OpenAI-compatible base URL | `https://api.openai.com/v1` |
+| `llm-api-key` | the provider's API key | no models |
+
+| Provider | `llm-base-url` |
+|---|---|
+| Anthropic (Claude) | `https://api.anthropic.com/v1` |
+| OpenAI | `https://api.openai.com/v1` (or leave it empty) |
+| A gateway (LiteLLM) or a self-hosted model (vLLM, Ollama) | its `/v1` URL |
+
+For Claude, with a key from the Anthropic Console:
 
 ```bash
+scripts/bao.sh kv patch platform/ai llm-base-url=https://api.anthropic.com/v1
 scripts/bao.sh kv patch platform/ai llm-api-key=-     # paste the key, then Ctrl-D
 kubectl -n ai annotate externalsecret open-webui-env force-sync="$(date +%s)" --overwrite
 kubectl -n ai rollout restart statefulset open-webui
 ```
+
+Open WebUI recognises `api.anthropic.com`: it lists the models with
+Anthropic's own headers and sends chats to Anthropic's OpenAI-compatible
+endpoint, tool calls included. The admin panel's Connections page shows the
+URL from the secret store; changing it there lasts only until the next
+restart. The Ollama entry on that page is switched off and stays empty.
 
 Then pick the model in the chat's model menu. For tools to work well, set
 **Function Calling** to **Native** in the model's advanced parameters. Every
@@ -288,7 +307,7 @@ checks the guard rails:
 | "Continue with Keycloak" gives *invalid redirect_uri* | The realm on this cluster was imported before the `open-webui` client existed | `kubectl -n identity rollout restart statefulset keycloak` (dev re-imports on start) |
 | `dev-ai-config` Degraded, `open-webui-env` ExternalSecret *SecretSyncedError* | The `ai` or `sso-clients/open-webui` entries are missing (cluster older than the add-on) | The `bao.sh` commands under [Turning it on](#turning-it-on) |
 | Login works but "access prohibited" | The user is in neither `platform-admins` nor `developers` | Add them to a group in the realm |
-| No models in the menu | No `llm-api-key`, or the base URL is wrong | [Connecting a model](#connecting-a-model); Open WebUI's log shows the provider's answer |
+| No models in the menu | No `llm-api-key`, or `llm-base-url` doesn't match the key's provider (an Anthropic key against the OpenAI URL, for example) | [Connecting a model](#connecting-a-model); Open WebUI's log shows the provider's answer |
 | Grafana tools answer 401 | Grafana's database was reset, so the token is gone | Sync `dev-ai-config` again; the Job creates a new token |
 | `open-webui-0` crash-loops after upgrading, with errors such as *attempt to write a readonly database* | The volume was first written when Open WebUI ran as root, and it now runs as UID 1000 | Start it on a fresh volume (this drops chat history; users and settings come back on login): `kubectl -n ai delete pvc open-webui --wait=false && kubectl -n ai delete pod open-webui-0`. ArgoCD recreates the volume. |
 | The model describes tools instead of calling them | Function Calling isn't Native, or the model doesn't support tool use | Model's advanced parameters → Function Calling: Native |

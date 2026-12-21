@@ -6,6 +6,9 @@
 #   ai            webui-secret-key  signs Open WebUI's sessions
 #                 grafana-mcp-caller-token  Open WebUI's bearer token for the
 #                                   Grafana MCP server (which gets it below)
+#                 llm-base-url      the model provider's OpenAI-compatible
+#                                   base URL (empty: https://api.openai.com/v1;
+#                                   Claude: https://api.anthropic.com/v1)
 #                 llm-api-key       the model provider's key (empty until set)
 #                 outline-url       an Outline instance, e.g.
 #                                   https://docs.example.com (empty: no Outline)
@@ -14,6 +17,7 @@
 # On dev, OpenBao generated the first two and left the others empty
 # (base/openbao/init.hcl). To use a model and Outline:
 #
+#   scripts/bao.sh kv patch platform/ai llm-base-url=https://api.anthropic.com/v1
 #   scripts/bao.sh kv patch platform/ai llm-api-key=-          (paste, Ctrl-D)
 #   scripts/bao.sh kv patch platform/ai outline-url=https://docs.example.com outline-api-key=-
 #
@@ -37,6 +41,7 @@ spec:
       data:
         OAUTH_CLIENT_SECRET: "{{ .client_secret }}"
         WEBUI_SECRET_KEY: "{{ .webui_secret_key }}"
+        OPENAI_API_BASE_URLS: '{{ .llm_base_url | default "https://api.openai.com/v1" | trimSuffix "/" }}'
         OPENAI_API_KEYS: "{{ .llm_api_key }}"
         # The MCP servers, as Open WebUI's TOOL_SERVER_CONNECTIONS. Each entry:
         #   url          the server's Streamable HTTP endpoint
@@ -87,6 +92,8 @@ spec:
       remoteRef: {key: ai, property: webui-secret-key}
     - secretKey: grafana_mcp_caller_token
       remoteRef: {key: ai, property: grafana-mcp-caller-token}
+    - secretKey: llm_base_url
+      remoteRef: {key: ai, property: llm-base-url}
     - secretKey: llm_api_key
       remoteRef: {key: ai, property: llm-api-key}
     - secretKey: outline_url

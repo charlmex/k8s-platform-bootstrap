@@ -191,6 +191,9 @@ initialize "secrets" {
         webui-secret-key = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
         # What Open WebUI sends to the Grafana MCP server as a bearer token.
         grafana-mcp-caller-token = { eval_source = "template", eval_type = "string", template = "{{ random 32 }}" }
+        # The model provider's OpenAI-compatible base URL; empty means
+        # https://api.openai.com/v1 (base/ai/config/open-webui-env.yaml).
+        llm-base-url     = ""
         llm-api-key      = ""
         outline-url      = ""
         outline-api-key  = ""
