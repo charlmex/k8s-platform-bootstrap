@@ -156,7 +156,7 @@ renovate.json             automated chart, image and tool bump PRs
 
 Platform tools like Kyverno, Traefik and the Prometheus Operator install cluster-wide CRDs and webhooks, so there is one copy per cluster: environments are clusters, not namespaces. Registering a cluster stays outside git on purpose, because the cluster Secret holds its credentials (`argocd cluster add <ctx> --name staging --label platform.charlmex.io/env=staging`); what runs on it is declared here. Locally, `kind-up.sh` registers ArgoCD's own cluster as `dev`. CI renders and validates staging and prod on every PR and deploys dev to kind.
 
-**Profiles for small machines.** Components marked `heavy` in `platform/values.yaml` (Trivy, Loki, Alloy, SeaweedFS and Velero) are skipped on clusters labelled `platform.charlmex.io/profile=lite`. `PROFILE=lite scripts/kind-up.sh` saves about 2.5 GB on a laptop.
+**Profiles for small machines.** Components marked `heavy` in `platform/values.yaml` (Trivy, Loki, Alloy, SeaweedFS, Velero, cert-manager, CloudNativePG and its Barman plugin, Argo Rollouts and the demo tenant) are skipped on clusters labelled `platform.charlmex.io/profile=lite`. `PROFILE=lite scripts/kind-up.sh` saves about 2.5 GB on a laptop.
 
 **Alerts for what the platform promises, routed nowhere yet.** kube-prometheus-stack brings the standard Kubernetes alerts; `base/observability/alerts.yaml` adds the platform's own: an ArgoCD app Degraded or stuck OutOfSync, Kyverno's fail-closed admission controller down, a fixable critical CVE running for over an hour (Trivy only reports vulnerabilities that have a fix, so each one is actionable), and logs no longer reaching Loki. Alertmanager is on, but every route ends at a `null` receiver until there is a real one to page, so alerts are visible in its UI without anyone being woken up by a laptop cluster.
 
@@ -210,7 +210,7 @@ kyverno test base/security/kyverno-policies/tests
 
 ## Run it locally
 
-Needs Docker, [kind](https://kind.sigs.k8s.io/) v0.33 and kubectl v1.36 to v1.38, about 7 GB of *available* memory (5 GB with `PROFILE=lite`), and free host ports 80 and 443. For the full step-by-step version, with what each stage does, how to verify it, how to test the policies and a troubleshooting table, see [docs/local-walkthrough.md](docs/local-walkthrough.md).
+Needs Docker, [kind](https://kind.sigs.k8s.io/) v0.33 and kubectl v1.36 to v1.38, about 7 GB of *available* memory (5 GB with `PROFILE=lite`; add about 1 GB for `AI=1` and 1.5 GB for `RANCHER=1`), and free host ports 80 and 443. Below that the node swaps, and slow starters such as Keycloak and Kyverno restart in a loop: use `PROFILE=lite`, or switch a running cluster with `kubectl -n argocd label secret cluster-dev platform.charlmex.io/profile=lite --overwrite`. For the full step-by-step version, with what each stage does, how to verify it, how to test the policies and a troubleshooting table, see [docs/local-walkthrough.md](docs/local-walkthrough.md).
 
 ```bash
 scripts/kind-up.sh             # or PROFILE=lite scripts/kind-up.sh on a small machine
