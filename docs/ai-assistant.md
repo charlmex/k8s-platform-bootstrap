@@ -110,7 +110,8 @@ For Claude, with a key from the Anthropic Console:
 
 ```bash
 scripts/bao.sh kv patch platform/ai llm-base-url=https://api.anthropic.com/v1
-scripts/bao.sh kv patch platform/ai llm-api-key=-     # paste the key, then Ctrl-D
+read -rsp "API key: " KEY && echo && \
+  printf %s "$KEY" | scripts/bao.sh kv patch platform/ai llm-api-key=- && unset KEY
 kubectl -n ai annotate externalsecret open-webui-env force-sync="$(date +%s)" --overwrite
 kubectl -n ai rollout restart statefulset open-webui
 ```
@@ -205,7 +206,8 @@ the secret store has a URL for it:
    collections the assistant should see.
 2. Store it:
    ```bash
-   scripts/bao.sh kv patch platform/ai outline-url=https://docs.example.com outline-api-key=-
+   read -rsp "Outline API key: " KEY && echo && printf %s "$KEY" | \
+     scripts/bao.sh kv patch platform/ai outline-url=https://docs.example.com outline-api-key=- && unset KEY
    ```
 3. Re-sync the secret and restart Open WebUI (the two commands under
    [Connecting a model](#connecting-a-model)).

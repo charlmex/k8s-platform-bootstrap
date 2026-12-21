@@ -18,8 +18,9 @@
 # (base/openbao/init.hcl). To use a model and Outline:
 #
 #   scripts/bao.sh kv patch platform/ai llm-base-url=https://api.anthropic.com/v1
-#   scripts/bao.sh kv patch platform/ai llm-api-key=-          (paste, Ctrl-D)
-#   scripts/bao.sh kv patch platform/ai outline-url=https://docs.example.com outline-api-key=-
+#   read -rsp "API key: " KEY && printf %s "$KEY" | scripts/bao.sh kv patch platform/ai llm-api-key=-
+#   read -rsp "Outline key: " KEY && printf %s "$KEY" |
+#     scripts/bao.sh kv patch platform/ai outline-url=https://docs.example.com outline-api-key=-
 #
 # External Secrets picks the change up within refreshInterval; restart Open
 # WebUI to read it (kubectl -n ai rollout restart statefulset open-webui).
