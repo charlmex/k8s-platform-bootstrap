@@ -50,6 +50,16 @@ flowchart LR
 
 Problems hit while building it are written up in the handbook's [troubleshooting section](https://github.com/charlmex/platform-engineering-handbook/tree/main/docs/troubleshooting).
 
+## Screenshots
+
+From a dev cluster run with this repo, not mock-ups: [docs/screenshots.md](docs/screenshots.md) has Keycloak single sign-on, Grafana, Alertmanager, Traefik, OpenBao and the AI assistant.
+
+| Keycloak login for every UI | Grafana with live data |
+|---|---|
+| ![Grafana login with Sign in with Keycloak](docs/images/ui/grafana-login.png) | ![Grafana USE Method cluster dashboard](docs/images/ui/grafana-use-cluster.png) |
+| **OpenBao, logged in through Keycloak** | **AI assistant tracing restarts to a CPU-starved node** |
+| ![OpenBao secrets engines](docs/images/ui/openbao-secrets-engines.png) | ![AI assistant cluster-health answer](docs/images/ai-assistant-cluster-health.png) |
+
 ## Quickstart
 
 Needs Docker, kind, kubectl and about 7 GB of free memory (5 GB with `PROFILE=lite`). Details in [Run it locally](#run-it-locally).
