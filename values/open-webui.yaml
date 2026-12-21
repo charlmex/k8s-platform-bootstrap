@@ -39,10 +39,11 @@ resources:
     memory: 512Mi
   limits:
     memory: 1536Mi
-# The chart seeds the data volume with `cp -R -n /app/backend/data/* ...`,
-# which crash-looped in CI with the slim image (an empty data directory leaves
-# the glob unexpanded). Copy the directory's contents instead, only if there
-# are any, with room for page cache while it writes.
+# The chart seeds the data volume with `cp -R -n /app/backend/data/* ...`.
+# Copy the directory's contents instead, only if there are any, with room for
+# page cache while it writes. As a non-root user this works on a new volume
+# (kind's local-path directories are 0777); see docs/ai-assistant.md for a
+# volume first written by the old root version.
 copyAppData:
   command:
     - sh
@@ -59,16 +60,26 @@ copyAppData:
     limits:
       memory: 512Mi
 
-# The image runs as root and writes under /app, so run-as-non-root and a
-# read-only root filesystem stay Kyverno Audit findings (docs/ai-assistant.md,
-# Known limits). The same security context applies to the init container
-# that seeds the data volume as root, so the default capabilities stay; what
-# is taken away is privilege escalation and unconfined syscalls.
+# Pod Security "restricted", for both the init container and Open WebUI (the
+# chart applies containerSecurityContext to both). The image is built to run
+# as an arbitrary UID in group 0, OpenShift style: the static assets it
+# rewrites at startup are group-0 writable. So any non-root UID works as long
+# as the group stays 0; everything else it writes is on the data volume.
+# The root filesystem stays writable (static assets, /tmp), which only the
+# Kyverno Audit policy for a read-only root filesystem reports.
 podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 0
   seccompProfile:
     type: RuntimeDefault
 containerSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 0
   allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
 
 readinessProbe:
   httpGet:
@@ -130,6 +141,9 @@ sso:
     scopes: openid email profile
 
 extraEnvVars:
+  # The image's HOME is /root, which only root can read.
+  - name: HOME
+    value: /tmp
   - name: WEBUI_URL
     value: http://chat.localhost
   - name: WEBUI_NAME

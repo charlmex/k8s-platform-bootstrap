@@ -272,12 +272,11 @@ checks the guard rails:
 - **Egress isn't limited.** Plain NetworkPolicy can't say "only this hostname",
   so Open WebUI can reach any address. On a CNI with FQDN policies (Cilium),
   limit it to the model provider, Outline and Keycloak.
-- **Open WebUI runs as root** (its image does), with no privilege
-  escalation and the RuntimeDefault seccomp profile. It keeps the default
-  capabilities, because the same security context applies to the init
-  container that seeds its data volume. The `ai` namespace enforces Pod
-  Security `baseline`, not `restricted`, and the Kyverno Audit policies for
-  non-root and a read-only root filesystem report it.
+- **Open WebUI's root filesystem is writable.** It runs as UID 1000 in group
+  0 with every capability dropped, and the `ai` namespace enforces Pod
+  Security `restricted`. But it rewrites its static assets under `/app` at
+  every start, so the Kyverno Audit policy for a read-only root filesystem
+  still reports it.
 - **Two read tools always fail.** `nodes_log` and `nodes_stats_summary` are
   read-only, so they're registered, but they go through the kubelet proxy
   (`nodes/proxy`), which the ClusterRole leaves out on purpose.
@@ -291,4 +290,5 @@ checks the guard rails:
 | Login works but "access prohibited" | The user is in neither `platform-admins` nor `developers` | Add them to a group in the realm |
 | No models in the menu | No `llm-api-key`, or the base URL is wrong | [Connecting a model](#connecting-a-model); Open WebUI's log shows the provider's answer |
 | Grafana tools answer 401 | Grafana's database was reset, so the token is gone | Sync `dev-ai-config` again; the Job creates a new token |
+| `open-webui-0` crash-loops after upgrading, with errors such as *attempt to write a readonly database* | The volume was first written when Open WebUI ran as root, and it now runs as UID 1000 | Start it on a fresh volume (this drops chat history; users and settings come back on login): `kubectl -n ai delete pvc open-webui --wait=false && kubectl -n ai delete pod open-webui-0`. ArgoCD recreates the volume. |
 | The model describes tools instead of calling them | Function Calling isn't Native, or the model doesn't support tool use | Model's advanced parameters → Function Calling: Native |
