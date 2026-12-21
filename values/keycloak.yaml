@@ -70,14 +70,18 @@ resources:
   limits:
     memory: 1Gi
 
-# Keycloak takes a minute to build its config on first start.
+# start-dev rebuilds Keycloak's configuration (Quarkus augmentation) on
+# every start: about a minute on a free machine, but over three minutes on a
+# laptop that is swapping, and the old 5-minute budget then killed it in a
+# loop (exit 137, never Ready). Allow up to 15 minutes; a pod that is really
+# stuck still gets restarted, just later.
 startupProbe: |
   httpGet:
     path: /health
     port: http-internal
-  initialDelaySeconds: 20
-  timeoutSeconds: 2
-  failureThreshold: 60
+  initialDelaySeconds: 30
+  timeoutSeconds: 5
+  failureThreshold: 170
   periodSeconds: 5
 
 serviceMonitor:
