@@ -3,8 +3,7 @@ kind: Namespace
 metadata:
   name: ai
   labels:
-    # Same Pod Security level the Kyverno policies aim for. Open WebUI's image
-    # runs as root, which "restricted" would refuse, so baseline here; the
-    # Kyverno Audit policies still report it.
-    pod-security.kubernetes.io/enforce: baseline
+    # Same Pod Security level the Kyverno policies aim for. Every pod here
+    # (Open WebUI and both MCP servers) runs non-root with no capabilities.
+    pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/warn: restricted

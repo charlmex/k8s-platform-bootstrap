@@ -19,8 +19,23 @@ set -euo pipefail
 NS=${OPENBAO_NAMESPACE:-openbao}
 POD=${OPENBAO_POD:-openbao-0}
 
-kubectl -n "$NS" create token openbao-admin --duration=10m |
+# The JWT is the first line of the pod's stdin. A command that reads a value
+# from stdin (an argument "-" or "key=-", as in
+#   printf %s "$KEY" | scripts/bao.sh kv patch platform/ai llm-api-key=-
+# ) gets the rest of it. Only then is this script's own stdin passed on, so
+# other commands don't wait for it.
+pass_stdin=false
+for arg in "$@"; do
+  case $arg in -|*=-) pass_stdin=true ;; esac
+done
+
+{
+  printf '%s\n' "$(kubectl -n "$NS" create token openbao-admin --duration=10m)"
+  if $pass_stdin; then cat; fi
+} |
   kubectl -n "$NS" exec -i "$POD" -c openbao -- sh -c '
-    BAO_TOKEN=$(bao write -field=token auth/kubernetes/login role=operator jwt=-) || exit 1
+    IFS= read -r jwt || exit 1
+    BAO_TOKEN=$(printf %s "$jwt" | bao write -field=token auth/kubernetes/login role=operator jwt=-) || exit 1
+    unset jwt
     export BAO_TOKEN
     exec bao "$@"' bao "$@"

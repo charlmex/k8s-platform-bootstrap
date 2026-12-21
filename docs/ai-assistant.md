@@ -65,7 +65,7 @@ generates for it on first start (`base/openbao/init.hcl` only runs once):
 ```bash
 scripts/bao.sh kv patch platform/sso-clients open-webui="$(openssl rand -hex 32)"
 scripts/bao.sh kv put platform/ai webui-secret-key="$(openssl rand -hex 32)" \
-  grafana-mcp-caller-token="$(openssl rand -hex 32)" llm-api-key= outline-url= outline-api-key=
+  grafana-mcp-caller-token="$(openssl rand -hex 32)" llm-base-url= llm-api-key= outline-url= outline-api-key=
 kubectl -n identity rollout restart statefulset keycloak   # re-imports the realm with the new client
 ```
 
@@ -92,15 +92,47 @@ purpose: which model, which tools, who may use them, all reviewed in a PR.
 
 ## Connecting a model
 
-Open WebUI talks to any OpenAI-compatible API. The base URL is
-`openaiBaseApiUrls` in `values/open-webui.yaml`; the key is `llm-api-key` in
-the `platform/ai` entry of the secret store, empty on a new cluster:
+Open WebUI talks to any OpenAI-compatible API. Which one is two values in the
+`platform/ai` entry of the secret store, both empty on a new cluster:
+
+| Key | What | Empty means |
+|---|---|---|
+| `llm-base-url` | the provider's OpenAI-compatible base URL | `https://api.openai.com/v1` |
+| `llm-api-key` | the provider's API key | no models |
+
+The provider is picked once per cluster, by whoever runs the platform, not
+by each user. That's deliberate: what the tools return (pod names, log lines,
+document text) goes to the provider, so where it may go is a data-control
+decision for the platform team, reviewed like any other ([Choosing a
+model](#choosing-a-model)). Users then choose among that provider's models in
+the chat's model menu; they can't add connections of their own.
+
+| Provider | `llm-base-url` | Key from | Data leaves the network |
+|---|---|---|---|
+| Anthropic (Claude) | `https://api.anthropic.com/v1` | Anthropic Console | yes |
+| OpenAI | `https://api.openai.com/v1` (or leave it empty) | OpenAI platform | yes |
+| Ollama on a machine you run | `http://<host>:11434/v1` | any non-empty value | no |
+| vLLM on a machine you run | `http://<host>:8000/v1` | its `--api-key`, if set | no |
+| A gateway (LiteLLM) in front of several | its `/v1` URL | the gateway's key | depends on what it routes to |
+
+A gateway is also how to offer more than one provider at once: Open WebUI
+sees one connection, the gateway decides which model goes where.
+
+For Claude, with a key from the Anthropic Console:
 
 ```bash
-scripts/bao.sh kv patch platform/ai llm-api-key=-     # paste the key, then Ctrl-D
+scripts/bao.sh kv patch platform/ai llm-base-url=https://api.anthropic.com/v1
+read -rsp "API key: " KEY && echo && \
+  printf %s "$KEY" | scripts/bao.sh kv patch platform/ai llm-api-key=- && unset KEY
 kubectl -n ai annotate externalsecret open-webui-env force-sync="$(date +%s)" --overwrite
 kubectl -n ai rollout restart statefulset open-webui
 ```
+
+Open WebUI recognises `api.anthropic.com`: it lists the models with
+Anthropic's own headers and sends chats to Anthropic's OpenAI-compatible
+endpoint, tool calls included. The admin panel's Connections page shows the
+URL from the secret store; changing it there lasts only until the next
+restart. The Ollama entry on that page is switched off and stays empty.
 
 Then pick the model in the chat's model menu. For tools to work well, set
 **Function Calling** to **Native** in the model's advanced parameters. Every
@@ -186,7 +218,8 @@ the secret store has a URL for it:
    collections the assistant should see.
 2. Store it:
    ```bash
-   scripts/bao.sh kv patch platform/ai outline-url=https://docs.example.com outline-api-key=-
+   read -rsp "Outline API key: " KEY && echo && printf %s "$KEY" | \
+     scripts/bao.sh kv patch platform/ai outline-url=https://docs.example.com outline-api-key=- && unset KEY
    ```
 3. Re-sync the secret and restart Open WebUI (the two commands under
    [Connecting a model](#connecting-a-model)).
@@ -272,12 +305,11 @@ checks the guard rails:
 - **Egress isn't limited.** Plain NetworkPolicy can't say "only this hostname",
   so Open WebUI can reach any address. On a CNI with FQDN policies (Cilium),
   limit it to the model provider, Outline and Keycloak.
-- **Open WebUI runs as root** (its image does), with no privilege
-  escalation and the RuntimeDefault seccomp profile. It keeps the default
-  capabilities, because the same security context applies to the init
-  container that seeds its data volume. The `ai` namespace enforces Pod
-  Security `baseline`, not `restricted`, and the Kyverno Audit policies for
-  non-root and a read-only root filesystem report it.
+- **Open WebUI's root filesystem is writable.** It runs as UID 1000 in group
+  0 with every capability dropped, and the `ai` namespace enforces Pod
+  Security `restricted`. But it rewrites its static assets under `/app` at
+  every start, so the Kyverno Audit policy for a read-only root filesystem
+  still reports it.
 - **Two read tools always fail.** `nodes_log` and `nodes_stats_summary` are
   read-only, so they're registered, but they go through the kubelet proxy
   (`nodes/proxy`), which the ClusterRole leaves out on purpose.
@@ -289,6 +321,7 @@ checks the guard rails:
 | "Continue with Keycloak" gives *invalid redirect_uri* | The realm on this cluster was imported before the `open-webui` client existed | `kubectl -n identity rollout restart statefulset keycloak` (dev re-imports on start) |
 | `dev-ai-config` Degraded, `open-webui-env` ExternalSecret *SecretSyncedError* | The `ai` or `sso-clients/open-webui` entries are missing (cluster older than the add-on) | The `bao.sh` commands under [Turning it on](#turning-it-on) |
 | Login works but "access prohibited" | The user is in neither `platform-admins` nor `developers` | Add them to a group in the realm |
-| No models in the menu | No `llm-api-key`, or the base URL is wrong | [Connecting a model](#connecting-a-model); Open WebUI's log shows the provider's answer |
+| No models in the menu | No `llm-api-key`, or `llm-base-url` doesn't match the key's provider (an Anthropic key against the OpenAI URL, for example) | [Connecting a model](#connecting-a-model); Open WebUI's log shows the provider's answer |
 | Grafana tools answer 401 | Grafana's database was reset, so the token is gone | Sync `dev-ai-config` again; the Job creates a new token |
+| `open-webui-0` crash-loops after upgrading, with errors such as *attempt to write a readonly database* | The volume was first written when Open WebUI ran as root, and it now runs as UID 1000 | Start it on a fresh volume (this drops chat history; users and settings come back on login): `kubectl -n ai delete pvc open-webui --wait=false && kubectl -n ai delete pod open-webui-0`. ArgoCD recreates the volume. |
 | The model describes tools instead of calling them | Function Calling isn't Native, or the model doesn't support tool use | Model's advanced parameters → Function Calling: Native |

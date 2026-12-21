@@ -39,10 +39,11 @@ resources:
     memory: 512Mi
   limits:
     memory: 1536Mi
-# The chart seeds the data volume with `cp -R -n /app/backend/data/* ...`,
-# which crash-looped in CI with the slim image (an empty data directory leaves
-# the glob unexpanded). Copy the directory's contents instead, only if there
-# are any, with room for page cache while it writes.
+# The chart seeds the data volume with `cp -R -n /app/backend/data/* ...`.
+# Copy the directory's contents instead, only if there are any, with room for
+# page cache while it writes. As a non-root user this works on a new volume
+# (kind's local-path directories are 0777); see docs/ai-assistant.md for a
+# volume first written by the old root version.
 copyAppData:
   command:
     - sh
@@ -59,16 +60,26 @@ copyAppData:
     limits:
       memory: 512Mi
 
-# The image runs as root and writes under /app, so run-as-non-root and a
-# read-only root filesystem stay Kyverno Audit findings (docs/ai-assistant.md,
-# Known limits). The same security context applies to the init container
-# that seeds the data volume as root, so the default capabilities stay; what
-# is taken away is privilege escalation and unconfined syscalls.
+# Pod Security "restricted", for both the init container and Open WebUI (the
+# chart applies containerSecurityContext to both). The image is built to run
+# as an arbitrary UID in group 0, OpenShift style: the static assets it
+# rewrites at startup are group-0 writable. So any non-root UID works as long
+# as the group stays 0; everything else it writes is on the data volume.
+# The root filesystem stays writable (static assets, /tmp), which only the
+# Kyverno Audit policy for a read-only root filesystem reports.
 podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 0
   seccompProfile:
     type: RuntimeDefault
 containerSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 0
   allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
 
 readinessProbe:
   httpGet:
@@ -93,17 +104,18 @@ livenessProbe:
 ingress:
   enabled: false
 
-# The model provider: any OpenAI-compatible API. Its key is llm-api-key in
-# the platform/ai entry of the secret store. Point this at a gateway or a
-# self-hosted model (vLLM, Ollama) instead when prompts may contain data that
-# must stay inside the network: docs/ai-assistant.md, "Choosing a model".
+# The model provider: any OpenAI-compatible API, Anthropic's included. Its
+# base URL and key are llm-base-url and llm-api-key in the platform/ai entry
+# of the secret store, passed in by the open-webui-env Secret below
+# (extraEnvVars), so switching provider needs no change here. The chart's
+# own OpenAI settings stay empty so it sets none of these variables itself.
+# Point it at a gateway or a self-hosted model (vLLM, Ollama) when prompts
+# may contain data that must stay inside the network: docs/ai-assistant.md,
+# "Choosing a model". Ollama is off: no ollamaUrls means ENABLE_OLLAMA_API=False.
 enableOpenaiApi: true
 openaiBaseApiUrl: ""
 openaiApiKey: ""
-openaiBaseApiUrls:
-  - https://api.openai.com/v1
-openaiApiKeysExistingSecret: open-webui-env
-openaiApiKeysExistingSecretKey: OPENAI_API_KEYS
+openaiBaseApiUrls: []
 
 # Log in with Keycloak (realm platform, client open-webui), as for every
 # other UI. The login form and self sign-up are off: there are no local
@@ -130,6 +142,9 @@ sso:
     scopes: openid email profile
 
 extraEnvVars:
+  # The image's HOME is /root, which only root can read.
+  - name: HOME
+    value: /tmp
   - name: WEBUI_URL
     value: http://chat.localhost
   - name: WEBUI_NAME
@@ -148,6 +163,16 @@ extraEnvVars:
   - name: ENABLE_PERSISTENT_CONFIG
     value: "False"
   # Session signing key, from the secret store: stable across restarts.
+  - name: OPENAI_API_BASE_URLS
+    valueFrom:
+      secretKeyRef:
+        name: open-webui-env
+        key: OPENAI_API_BASE_URLS
+  - name: OPENAI_API_KEYS
+    valueFrom:
+      secretKeyRef:
+        name: open-webui-env
+        key: OPENAI_API_KEYS
   - name: WEBUI_SECRET_KEY
     valueFrom:
       secretKeyRef:
