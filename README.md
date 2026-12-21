@@ -142,6 +142,7 @@ docs/
   rancher.md              the Rancher add-on: turning it on, logging in, how it fits with ArgoCD
   ai-assistant.md         the AI assistant add-on: turning it on, connecting a model and Outline, guard rails, audit trail
   openbao.md              the secret manager: how it comes up, who can read what, database logins, audit, runbook
+  adopting-this-platform.md  who owns what, day 0, adding a tool, onboarding a team, taking upgrades
 apps/
   demo-app/               example tenant workload: Go notes API on Postgres, released and signed by .github/workflows/demo-app.yaml
     deploy/               its manifests: Postgres cluster + backups, Rollout + analysis, SLO rules, dashboard
@@ -297,6 +298,7 @@ scripts/validate.sh
 
 ## Next steps
 
+- Versioned releases (tags and release notes), so an organisation that adopts the platform can take upstream improvements when it chooses: [Adopting this platform](docs/adopting-this-platform.md#roadmap).
 - Move the Restricted policies to Deny once the charts set a securityContext through values.
 - Loki on object storage for staging and prod, and a real Alertmanager receiver.
 - Route Alertmanager to a real receiver, with its webhook URL as an ExternalSecret.
